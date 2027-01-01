@@ -39,7 +39,8 @@ Before exposing the bridge, restrict which directories and shell commands the de
    ```text
    %USERPROFILE%\.claude-server-commander\config.json
    ```
-3. Edit `allowedDirectories` to list **only** your active project folders.
+   *(Note: `.claude-server-commander` is simply the legacy default config folder used internally by the `@wonderwhy-er/desktop-commander` npm package — Claude does not need to be installed.)*
+3. Edit `allowedDirectories` to list **only** your active project folders (any drive or path works — remember double backslashes `\\` or forward slashes `/` in JSON).
 4. **NEVER** add `local-mcp-agent-kit` (or a parent folder like `Documents\` that contains it) to `allowedDirectories`, because `local-mcp-agent-kit` stores your private `secret-path.txt` and `config.json`.
 5. Keep destructive commands in `blockedCommands`.
 

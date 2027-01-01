@@ -1,7 +1,8 @@
 {
   "allowedDirectories": [
-    "C:\\Users\\YOUR_USERNAME\\Documents\\MyProject",
-    "C:\\Users\\YOUR_USERNAME\\Documents\\Agent_Inbox"
+    "C:\\Users\\YOUR_USERNAME\\Projects\\MyApp",
+    "D:\\Work\\AnotherRepo",
+    "G:\\My Drive\\Agent_Screenshots"
   ],
   "blockedCommands": [
     "mkfs",
