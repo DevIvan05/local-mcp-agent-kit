@@ -33,9 +33,23 @@ Open the [Tailscale Admin Console → DNS](https://login.tailscale.com/admin/dns
 
 ## Step 3 — Allow Funnel in Access Controls (ACLs)
 
-Tailscale requires explicit ACL permission before a machine can accept public Funnel traffic.
+Tailscale requires explicit ACL permission before a machine can accept public Funnel traffic. Choose whichever method is easier:
 
-Open [Tailscale Admin Console → Access controls](https://login.tailscale.com/admin/acls) and ensure your policy JSON contains a `nodeAttrs` block with `"funnel"`:
+### Option A — 1-Click Activation (Easiest, Recommended)
+
+Run the following command once (or launch `Start-Local-MCP.cmd` later):
+
+```powershell
+tailscale funnel --bg 8000
+```
+
+If Funnel is not yet allowed on your tailnet, Tailscale prints a direct one-click URL in the terminal. Open that link in your browser and click **Enable Funnel** — Tailscale will automatically update your policy JSON safely. (Then run `tailscale funnel --https=443 off` if you aren't starting the bridge yet.)
+
+### Option B — Manual Policy Edit (`JSON editor`)
+
+1. Open [Tailscale Admin Console → Access controls](https://login.tailscale.com/admin/acls).
+2. In the left sidebar under **Access controls**, click **`JSON editor`** *(the default **Policies** visual view does not display `nodeAttrs`)*.
+3. Ensure your policy JSON contains a `"nodeAttrs"` block with `"funnel"` inside the top-level `{ ... }` (remember a trailing comma after the preceding top-level block):
 
 ```json
 "nodeAttrs": [
@@ -46,7 +60,7 @@ Open [Tailscale Admin Console → Access controls](https://login.tailscale.com/a
 ]
 ```
 
-Click **Save**.
+4. Click **Save**.
 
 > **Tip:** If you prefer stricter permissions, replace `"autogroup:member"` with your specific user email (e.g. `["you@example.com"]`) or a device tag.
 

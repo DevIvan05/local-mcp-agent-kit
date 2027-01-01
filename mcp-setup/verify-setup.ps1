@@ -112,7 +112,7 @@ if (-not $tsExe) {
             if ($hasFunnel) {
                 Report-Check 'PASS' 'Tailscale Funnel capability enabled on this node'
             } else {
-                Report-Check 'FAIL' 'Tailscale Funnel is NOT allowed by ACL policy' 'Add nodeAttrs ["funnel"] at https://login.tailscale.com/admin/acls (see mcp-setup\TAILSCALE_SETUP.md)'
+                Report-Check 'FAIL' 'Tailscale Funnel is NOT allowed by ACL policy' 'Run "tailscale funnel --bg 8000" for 1-click enable, or add nodeAttrs ["funnel"] under Access controls -> JSON editor (see mcp-setup\TAILSCALE_SETUP.md)'
             }
         } catch {
             Report-Check 'FAIL' 'Could not parse tailscale status --json' $_.Exception.Message
