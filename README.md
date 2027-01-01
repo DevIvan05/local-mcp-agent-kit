@@ -73,7 +73,22 @@ local-mcp-agent-kit/
    .\Start-Local-MCP.cmd verify
    ```
 3. **Lock down allowed folders & blocked commands** in `%USERPROFILE%\.claude-server-commander\config.json` → see **[`mcp-setup/README.md`](./mcp-setup/README.md)** and **[`SECURITY.md`](./SECURITY.md)**.
-4. **Launch:** Double-click **`Start-Local-MCP.cmd`**. Your permanent HTTPS MCP URL is copied to the clipboard — add it once in your MCP client (e.g., [Gemini Custom Connectors](https://gemini.google.com/customize/connectors) → `+ Custom`, leave OAuth fields blank) and invoke it as **`@Local MCP`**.
+4. **Launch:** Double-click **`Start-Local-MCP.cmd`** — your permanent HTTPS MCP URL is copied to the clipboard.
+
+### Connecting to Gemini Web / Tasks (Example)
+
+Keep the **`Start-Local-MCP.cmd`** window open while adding the connector:
+
+1. Open [Gemini Custom Connectors](https://gemini.google.com/customize/connectors) *(or in Gemini Web: **Settings ⚙ → Connected apps → Custom → `+` / Connect to MCP server**)*.
+2. Paste your copied **MCP URL** (`https://<your-pc>.<tailnet>.ts.net/mcp-<24-hex>`) into **MCP server URL**.
+3. Leave the optional **OAuth** fields (*Client ID / Client Secret*) **blank** and click **Next**.
+4. Gemini connects to your PC over Tailscale Funnel and auto-fills **`Local MCP`** from `serverInfo` — click **Save**.
+5. Make sure the **Local MCP** toggle is enabled, then test it in any chat or Gemini Task:
+   ```text
+   @Local MCP list the files in C:\Users\<your-name>\Documents\MyProject
+   ```
+
+*(Works with any Streamable HTTP MCP client using the same URL — see [`mcp-setup/README.md`](./mcp-setup/README.md) for troubleshooting connection errors.)*
 
 ---
 

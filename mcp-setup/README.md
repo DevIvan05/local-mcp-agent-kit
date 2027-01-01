@@ -78,20 +78,33 @@ Confirm all checks show **`[PASS]`**, especially:
 
 ---
 
-## Step 6 — Start & Connect in Gemini Web / Tasks
+## Step 6 — Start & Connect in Gemini Web / Tasks (Example)
 
-1. Double-click **`Start-Local-MCP.cmd`** in the repository root.
-2. On first run it generates a permanent private path in `secret-path.txt` (git-ignored) and copies your full URL to the clipboard:
+Keep the **`Start-Local-MCP.cmd`** window open so Gemini can reach your PC during setup and while running tasks.
+
+1. Double-click **`Start-Local-MCP.cmd`** in the repository root and wait until you see **`LOCAL MCP BRIDGE READY`**.
+   - On first run it generates a permanent private path in `secret-path.txt` (git-ignored) and copies your full HTTPS URL to the clipboard:
+     ```text
+     https://<your-pc>.<tailnet>.ts.net/mcp-<24-hex-chars>
+     ```
+2. Open [Gemini Custom Connectors](https://gemini.google.com/customize/connectors) *(or in Gemini Web: **Settings ⚙ → Connected apps → Custom → `+ Custom`**)*.
+3. Paste your copied URL into **MCP server URL**.
+4. **Do NOT fill in OAuth fields:** leave *Additional settings* (*OAuth Client ID* and *Client Secret*) completely **blank** and click **Next**.
+5. On the **Save custom app** screen, Gemini automatically fetches `serverInfo` from your PC and pre-fills **`Local MCP`** — click **Save**.
+6. Ensure the **Local MCP** connector toggle is turned **ON**.
+7. Test the connection in a new Gemini chat or Gemini Task:
    ```text
-   https://<your-pc>.<tailnet>.ts.net/mcp-<24-hex-chars>
+   @Local MCP list the files in C:\Users\<your-name>\Documents\MyProject
    ```
-3. Open [Gemini Custom Connectors](https://gemini.google.com/customize/connectors) → **`+ Custom`**.
-4. Paste the copied **MCP URL**.
-5. Leave the optional OAuth fields blank and click **Next**.
-6. Gemini will automatically detect **`Local MCP`** from `serverInfo` — click **Save**.
-7. Invoke your local PC from any chat or task via **`@Local MCP`**.
+   You should immediately see `[HH:MM:SS] LIST ...` appear in your `Start-Local-MCP.cmd` console window.
 
-*(Note: Gemini Web may still display a default puzzle icon for unverified custom connectors even though `serverInfo.icons` is provided per MCP SEP-973. You can customize `assets/icon.svg` for clients that render MCP server icons.)*
+### Troubleshooting Connection in Gemini
+- **"Could not connect to MCP server" / `502 Bad Gateway`:**
+  - Confirm the `Start-Local-MCP.cmd` window is open and displays `LOCAL MCP BRIDGE READY`.
+  - Confirm `.\Start-Local-MCP.cmd install` was executed (slow `npx` cold downloads can cause Gemini to time out).
+  - Run `.\Start-Local-MCP.cmd verify` and confirm all Tailscale & handshake checks show `[PASS]`.
+- **Default puzzle icon in Gemini UI:** Gemini Web currently renders a standard puzzle icon for unverified custom connectors even though `serverInfo.icons` (`assets/icon.svg`) is sent per MCP SEP-973. Other MCP clients that support `serverInfo.icons` will display your custom icon.
+- **Other MCP clients:** Any client supporting Streamable HTTP MCP can connect using the exact same permanent URL from `Start-Local-MCP.cmd` (add its origin to `corsOrigins` in `config.json` if it connects from a browser).
 
 ---
 
