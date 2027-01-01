@@ -37,6 +37,8 @@ const sepIdx = args.indexOf('--');
 
 let connectorName = String(process.env.LOCAL_MCP_NAME || cfg.connectorName || 'Local MCP').trim().replace(/^@+/, '') || 'Local MCP';
 let iconPath = process.env.LOCAL_MCP_ICON || path.join(repoRoot, 'assets', 'icon.svg');
+let statelessTtlMs = Number(process.env.LOCAL_MCP_STATELESS_TTL_MS || 0);
+if (!Number.isFinite(statelessTtlMs) || statelessTtlMs < 0) statelessTtlMs = 0;
 
 const flagEnd = sepIdx === -1 ? args.length : sepIdx;
 for (let i = 0; i < flagEnd; i++) {
@@ -44,6 +46,9 @@ for (let i = 0; i < flagEnd; i++) {
     connectorName = String(args[++i]).trim().replace(/^@+/, '') || 'Local MCP';
   } else if (args[i] === '--icon' && i + 1 < flagEnd) {
     iconPath = args[++i];
+  } else if (args[i] === '--stateless-ttl' && i + 1 < flagEnd) {
+    const parsed = Number(args[++i]);
+    if (Number.isFinite(parsed) && parsed >= 0) statelessTtlMs = parsed;
   }
 }
 
@@ -128,7 +133,59 @@ const child = spawn(cmd, cmdArgs, {
 
 process.stdin.on('error', () => {});
 child.stdin.on('error', () => {});
-process.stdin.pipe(child.stdin);
+
+// Track in-flight JSON-RPC request IDs so in stateless HTTP gateway mode we clean up
+// this process tree shortly after the final response is sent (working around supergateway's
+// stateless leak where completed child processes are never closed on Windows).
+const inFlight = new Set();
+let idleTimer = null;
+let exiting = false;
+
+function cancelIdleTimer() {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function scheduleStatelessExit() {
+  if (statelessTtlMs <= 0 || exiting || inFlight.size > 0) return;
+  cancelIdleTimer();
+  idleTimer = setTimeout(() => {
+    if (inFlight.size === 0 && !exiting) {
+      shutdownChild('SIGTERM');
+    }
+  }, statelessTtlMs);
+}
+
+let stdinBuf = '';
+process.stdin.on('data', (chunk) => {
+  cancelIdleTimer();
+  try { child.stdin.write(chunk); } catch {}
+  if (statelessTtlMs > 0) {
+    stdinBuf += chunk.toString('utf8');
+    let nl;
+    while ((nl = stdinBuf.indexOf('\n')) !== -1) {
+      const line = stdinBuf.slice(0, nl).replace(/^\uFEFF/, '').trim();
+      stdinBuf = stdinBuf.slice(nl + 1);
+      if (line.startsWith('{')) {
+        try {
+          const req = JSON.parse(line);
+          if (req && req.method && req.id !== undefined && req.id !== null) {
+            inFlight.add(String(req.id));
+          }
+        } catch {}
+      }
+    }
+  }
+});
+
+process.stdin.on('end', () => {
+  try { child.stdin.end(); } catch {}
+  if (statelessTtlMs > 0) {
+    setTimeout(() => { if (!exiting) shutdownChild('SIGTERM'); }, 500);
+  }
+});
 
 let stdoutBuf = '';
 child.stdout.setEncoding('utf8');
@@ -140,23 +197,28 @@ child.stdout.on('data', (chunk) => {
     stdoutBuf = stdoutBuf.slice(nlIdx + 1);
     const trimmed = rawLine.replace(/^\uFEFF/, '').trim();
 
-    if (trimmed.startsWith('{') && trimmed.includes('"serverInfo"')) {
-      try {
-        const msg = JSON.parse(trimmed);
-        if (msg && msg.result && msg.result.serverInfo && typeof msg.result.serverInfo === 'object') {
-          msg.result.serverInfo.name = connectorName;
-          msg.result.serverInfo.title = connectorName;
-          if (iconEntry) {
-            msg.result.serverInfo.icons = [iconEntry];
-          }
-          process.stdout.write(JSON.stringify(msg) + '\n');
-          continue;
-        }
-      } catch {
-        // Fall through and forward original line untouched
+    let parsedMsg = null;
+    if (trimmed.startsWith('{')) {
+      try { parsedMsg = JSON.parse(trimmed); } catch {}
+    }
+
+    if (parsedMsg && parsedMsg.result && parsedMsg.result.serverInfo && typeof parsedMsg.result.serverInfo === 'object') {
+      parsedMsg.result.serverInfo.name = connectorName;
+      parsedMsg.result.serverInfo.title = connectorName;
+      if (iconEntry) {
+        parsedMsg.result.serverInfo.icons = [iconEntry];
+      }
+      process.stdout.write(JSON.stringify(parsedMsg) + '\n');
+    } else {
+      process.stdout.write(rawLine + '\n');
+    }
+
+    if (statelessTtlMs > 0 && parsedMsg && parsedMsg.id !== undefined && parsedMsg.id !== null && (parsedMsg.result !== undefined || parsedMsg.error !== undefined)) {
+      inFlight.delete(String(parsedMsg.id));
+      if (inFlight.size === 0) {
+        scheduleStatelessExit();
       }
     }
-    process.stdout.write(rawLine + '\n');
   }
 });
 
@@ -181,6 +243,9 @@ child.on('exit', (code, signal) => {
 });
 
 function shutdownChild(sig) {
+  if (exiting) return;
+  exiting = true;
+  cancelIdleTimer();
   try {
     if (process.platform === 'win32' && child.pid) {
       spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });

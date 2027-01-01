@@ -466,8 +466,9 @@ try {
     if (Test-Path -LiteralPath $wrapperScript) {
         $backendHint = if ($cfg.stdioCommand) { 'custom stdioCommand' } elseif (Test-Path -LiteralPath $localDc) { 'fast local node' } else { 'npx fallback -- run .\Start-Local-MCP.cmd install for 6x faster calls' }
         Write-Host "[2/4] Starting '$safeConnectorName' backend ($backendHint, 127.0.0.1:$Port$secretPath)..." -ForegroundColor Cyan
-        # Use relative path with WorkingDirectory = $repoRoot so paths containing spaces never break quoting
-        $stdioCmd = 'node scripts/mcp-branding-wrapper.cjs'
+        # Use relative path with WorkingDirectory = $repoRoot so paths containing spaces never break quoting.
+        # --stateless-ttl 3000 cleans up each stateless request's child tree 3s after response completion (0 RAM leak).
+        $stdioCmd = 'node scripts/mcp-branding-wrapper.cjs --stateless-ttl 3000'
     } elseif ($cfg.stdioCommand) {
         $stdioCmd = $cfg.stdioCommand
         Write-Host "[2/4] Starting '$safeConnectorName' backend (custom stdioCommand, 127.0.0.1:$Port$secretPath)..." -ForegroundColor Cyan
