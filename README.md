@@ -2,7 +2,7 @@
 
 Self-hosted Windows toolkit that connects web-based AI agents (such as **Gemini Web / Tasks** or any Streamable HTTP MCP client) to a local **Model Context Protocol (MCP)** server on your PC over **Tailscale Funnel** — neutrally branded as **`@Local MCP`**, with zero third-party relay quotas, an interactive setup CLI, live diff logging, privacy-safe window-only screenshots, an idle watchdog, and 16 reusable agent skills.
 
-> **Disclaimer:** Independent open-source project. Not affiliated with or endorsed by Google, Tailscale, or the authors of any third-party MCP server.
+> **Disclaimer:** Independent open-source project. Not affiliated with or endorsed by Google, Tailscale, or the authors of any third-party MCP server. All trademarks are the property of their respective owners.
 
 ---
 
@@ -42,7 +42,7 @@ Scoped by allowedDirectories & blockedCommands
 - **Free & Permanent HTTPS URL:** Uses your own Tailscale Funnel (`443` → `127.0.0.1:8000`) with automatic Let's Encrypt TLS and a secret random path stored locally in `secret-path.txt` (git-ignored). No monthly relay quotas, no URL rotation on restart.
 - **~6x Faster Local Execution:** Installs both `supergateway` and `@wonderwhy-er/desktop-commander` inside local `node_modules/` so requests run via direct `node` (~1s) instead of cold `npx` downloads (~5–30s).
 - **Neutral `@Local MCP` Branding:** `scripts/mcp-branding-wrapper.cjs` rewrites only the `initialize` `serverInfo` response (`name`, `title`, `icons`) without modifying `node_modules`, and works cleanly across `SIGINT`/`SIGTERM` and custom stdio backends.
-- **Real-Time Visibility:** Every MCP tool call streams to your console as color-coded `CREATE`, `APPEND`, `EDIT (+added / -removed lines)`, `MKDIR`, `MOVE`, `RUN`, `READ`, `SEARCH`, or `ERROR`, with a session summary on `Ctrl+C`.
+- **Real-Time Visibility:** Every MCP tool call streams to your console as color-coded `CREATE`, `WRITE`, `APPEND`, `EDIT (+added / -removed lines)`, `MKDIR`, `MOVE`, `RUN`, `READ`, `LIST`, `SEARCH`, or `ERROR`, with a session summary on `Ctrl+C`.
 
 ---
 
@@ -102,12 +102,13 @@ Double-click **`Setup-Local-MCP.cmd`** (or run `.\Start-Local-MCP.cmd setup`) to
 | **`[2]` Local port** | `port` (`8000`) | Localhost TCP port (`127.0.0.1:<port>`) where `supergateway` listens behind Tailscale Funnel. |
 | **`[3]` Auto-start with PC** | Windows Startup `.lnk` | Creates or removes a minimized shortcut (`Local-MCP-Bridge.lnk`) in `%APPDATA%\...\Startup` so the bridge starts automatically on Windows logon (no admin rights needed). |
 | **`[4]` Live diff console log** | `enableDiffLog` (`true`) | Prints color-coded real-time `CREATE`, `EDIT (+added / -removed lines)`, `RUN`, `READ`, `SEARCH`, and `ERROR` lines in the terminal. When `OFF`, only errors are printed. |
-| **`[5]` Save change log file** | `saveChangeLogFile` (`false`) | Appends every mutating file/command action (`CREATE`, `EDIT`, `APPEND`, `MOVE`, `MKDIR`, `RUN`, `ERROR`) with timestamps to `%TEMP%\local-mcp-logs\changes-history.log`. |
+| **`[5]` Save change log file** | `saveChangeLogFile` (`false`) | Appends every mutating file/command action (`CREATE`, `WRITE`, `EDIT`, `APPEND`, `MOVE`, `MKDIR`, `RUN`, `ERROR`) with timestamps to `%TEMP%\local-mcp-logs\changes-history.log`. |
 | **`[6]` Screenshots sync dir** | `screenshotsDir` (`""`) | Optional destination folder (e.g., `G:\My Drive\Agent_Screenshots`). When set, `watch-screenshots.ps1` auto-copies Windows `Pictures\Screenshots` captures to `latest_screenshot.png` + a rolling archive (`maxScreenshotArchive`, default `30`). |
 | **`[7]` Idle watchdog** | `idleMinutes` (`0` = `OFF`), `idleAction` | Off by default (`0`). Enter `1–240` min to automatically run the watchdog alongside the bridge (`[1]` Stop Tunnel only, `[2]` Shutdown PC, `[3]` Sleep PC), keeping Windows awake (`SetThreadExecutionState`) while tools run. Enter `0` or `OFF` anytime to disable. |
 | **`[8]` npm dependencies** | `node_modules/` | Installs or updates local `supergateway` and `@wonderwhy-er/desktop-commander` for fast direct-`node` execution. |
 | **`[9]` Rotate secret URL path** | `secret-path.txt` | Generates a brand-new cryptographically random `/mcp-<24-hex>` path if your old URL was ever leaked. |
 | **`[V]` Verify setup** | `mcp-setup/verify-setup.ps1` | Runs 9 automated checks: Node.js `>= 22.12`, local packages, Tailscale Running, MagicDNS, HTTPS Certs, Funnel ACL capability, valid `config.json`, `allowedDirectories` leak guard, and a live stdio `initialize` handshake. |
+| **`[S]` / `[R]` / `[Q]`** | Save / Start / Quit | **`[S]`** writes `config.json` (git-ignored), **`[R]`** saves and starts the bridge immediately, **`[Q]`** exits (prompting to save if there are unsaved changes). |
 
 ### Advanced `config.json` Options (Optional)
 - `corsOrigins`: array of allowed web client origins (default `["https://gemini.google.com"]`).

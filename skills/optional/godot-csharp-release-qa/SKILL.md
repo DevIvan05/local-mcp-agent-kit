@@ -36,7 +36,7 @@ Enforces a deterministic release and export verification pipeline for Godot 4 Mo
 ### 4. Close Visual Audit and Release Documentation
 
 - Inspect captured release screenshots (main menu, core gameplay, modals, save/load, edge resolutions) before approving the build.
-- Sync release documentation (`CHANGELOG.md`, `PROJECT_STATE.md`, task/roadmap trackers) to the exact verified build state and confirm `git status` contains no stray temporary logs or local scratch files before committing.
+- Sync release documentation (`CHANGELOG.md`, project state/roadmap docs, task trackers) to the exact verified build state and confirm `git status` contains no stray temporary logs or local scratch files before committing.
 
 ## Gotchas
 

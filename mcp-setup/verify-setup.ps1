@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$SkipHandshake
 )
 
@@ -35,13 +35,13 @@ function Report-Check {
 
 Write-Host ''
 Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host '  Local MCP Agent Kit — Setup Verification' -ForegroundColor Cyan
+Write-Host '  Local MCP Agent Kit -- Setup Verification' -ForegroundColor Cyan
 Write-Host '============================================================' -ForegroundColor Cyan
 
 # 1. Node.js >= 22 (22.12+ recommended for desktop-commander + native global WebCrypto)
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
 if ($nodeCmd) {
-    $nodeVerRaw = (& node -v 2>$null).Trim()
+    $nodeVerRaw = ([string](& node -v 2>$null | Select-Object -First 1)).Trim()
     $major = 0; $minor = 0
     if ($nodeVerRaw -match '^v(\d+)\.(\d+)') {
         $major = [int]$Matches[1]
@@ -52,7 +52,7 @@ if ($nodeCmd) {
     } elseif ($major -eq 22) {
         Report-Check 'WARN' "Node.js $nodeVerRaw (22.12+ LTS recommended)" 'Upgrade Node.js to 22.12+ LTS: winget install OpenJS.NodeJS.LTS'
     } else {
-        Report-Check 'FAIL' "Node.js $nodeVerRaw is too old (requires Node.js 22+ LTS)" 'Install Node.js 22+ LTS (https://nodejs.org or: winget install OpenJS.NodeJS.LTS)'
+        Report-Check 'FAIL' "Node.js '$nodeVerRaw' is too old (requires Node.js 22+ LTS)" 'Install Node.js 22+ LTS (https://nodejs.org or: winget install OpenJS.NodeJS.LTS)'
     }
 } else {
     Report-Check 'FAIL' 'Node.js not found on PATH' 'Install Node.js 22+ LTS: winget install OpenJS.NodeJS.LTS'
@@ -69,10 +69,10 @@ if ((Test-Path -LiteralPath $gwPath) -and (Test-Path -LiteralPath $dcPath)) {
 
 # 3. Tailscale binary & connection
 $tsExe = (Get-Command tailscale -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
-if (-not $tsExe -and (Test-Path 'C:\Program Files\Tailscale\tailscale.exe')) {
+if (-not $tsExe -and (Test-Path -LiteralPath 'C:\Program Files\Tailscale\tailscale.exe')) {
     $tsExe = 'C:\Program Files\Tailscale\tailscale.exe'
 }
-if (-not $tsExe -and (Test-Path 'C:\Program Files (x86)\Tailscale\tailscale.exe')) {
+if (-not $tsExe -and (Test-Path -LiteralPath 'C:\Program Files (x86)\Tailscale\tailscale.exe')) {
     $tsExe = 'C:\Program Files (x86)\Tailscale\tailscale.exe'
 }
 
@@ -86,7 +86,7 @@ if (-not $tsExe) {
         try {
             $ts = ($tsRaw -join "`n") | ConvertFrom-Json
             if ($ts.BackendState -eq 'Running') {
-                Report-Check 'PASS' "Tailscale connected (state: Running)"
+                Report-Check 'PASS' 'Tailscale connected (state: Running)'
             } else {
                 Report-Check 'FAIL' "Tailscale is not Running (state: $($ts.BackendState))" 'Run: tailscale up  (or sign in via Tailscale tray icon)'
             }
@@ -123,16 +123,35 @@ if (-not $tsExe) {
 # 4. Kit config.json
 $kitCfgPath = Join-Path $repoRoot 'config.json'
 $expectedName = 'Local MCP'
+$hasCustomStdio = $false
 if (Test-Path -LiteralPath $kitCfgPath) {
     try {
         $kitCfg = Get-Content -LiteralPath $kitCfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($kitCfg.connectorName) { $expectedName = [string]$kitCfg.connectorName }
-        Report-Check 'PASS' "Kit config.json valid (connector: @$expectedName, port: $($kitCfg.port))"
+        if ($kitCfg.connectorName) { $expectedName = ([string]$kitCfg.connectorName).Trim().TrimStart('@') }
+        if ($kitCfg.stdioCommand -and -not [string]::IsNullOrWhiteSpace([string]$kitCfg.stdioCommand)) { $hasCustomStdio = $true }
+        $cfgIssues = @()
+        if ($null -ne $kitCfg.PSObject.Properties['port'] -and ([int]$kitCfg.port -lt 1024 -or [int]$kitCfg.port -gt 65535)) {
+            $cfgIssues += "invalid port=$($kitCfg.port)"
+        }
+        if ($null -ne $kitCfg.PSObject.Properties['idleAction'] -and $kitCfg.idleAction -and ($kitCfg.idleAction -notin @('Tunnel', 'ShutdownPC', 'SleepPC'))) {
+            $cfgIssues += "invalid idleAction=$($kitCfg.idleAction)"
+        }
+        if ($null -ne $kitCfg.PSObject.Properties['corsOrigins'] -and $kitCfg.corsOrigins) {
+            foreach ($o in @($kitCfg.corsOrigins)) {
+                $os = ([string]$o).Trim().TrimEnd('/')
+                if ($os -and $os -notmatch '^https?://[a-zA-Z0-9._-]+(:\d{1,5})?$') { $cfgIssues += "invalid corsOrigin='$os'" }
+            }
+        }
+        if ($cfgIssues.Count -gt 0) {
+            Report-Check 'FAIL' "Kit config.json has invalid settings: $($cfgIssues -join '; ')" 'Fix config.json or re-save via Setup-Local-MCP.cmd'
+        } else {
+            Report-Check 'PASS' "Kit config.json valid (connector: @$expectedName, port: $($kitCfg.port))"
+        }
     } catch {
         Report-Check 'FAIL' 'Kit config.json has invalid JSON' $_.Exception.Message
     }
 } else {
-    Report-Check 'WARN' 'Kit config.json not created yet (using defaults)' 'Run: .\Start-Local-MCP.cmd setup'
+    Report-Check 'WARN' 'Kit config.json not created yet (using defaults)' 'Run: Setup-Local-MCP.cmd (or .\Start-Local-MCP.cmd setup)'
 }
 
 # 5. Backend security config (~/.claude-server-commander/config.json)
@@ -140,15 +159,25 @@ $dcCfgPath = Join-Path $env:USERPROFILE '.claude-server-commander\config.json'
 if (Test-Path -LiteralPath $dcCfgPath) {
     try {
         $dcCfg = Get-Content -LiteralPath $dcCfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        $dirs = @($dcCfg.allowedDirectories | Where-Object { $_ })
-        $blocked = @($dcCfg.blockedCommands | Where-Object { $_ })
+        $dirs = @($dcCfg.allowedDirectories | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        $blocked = @($dcCfg.blockedCommands | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
         if ($dirs.Count -eq 0) {
             Report-Check 'WARN' 'Backend allowedDirectories is empty (unrestricted filesystem!)' "Edit $dcCfgPath using mcp-setup\desktop-commander.config.example.json"
         } else {
             $kitNorm = [System.IO.Path]::GetFullPath($repoRoot.Replace('/', '\')).TrimEnd('\')
             $exposesKit = $false
+            $unrestrictedRoot = $false
             foreach ($d in $dirs) {
-                $rawDir = [Environment]::ExpandEnvironmentVariables(([string]$d).Trim()).Replace('/', '\')
+                $rawDir = ([string]$d).Trim()
+                if ($rawDir -in @('/', '\', '*')) {
+                    $unrestrictedRoot = $true
+                    $exposesKit = $true
+                    continue
+                }
+                if ($rawDir -match '^~([\\/]|$)') {
+                    $rawDir = $env:USERPROFILE + $rawDir.Substring(1)
+                }
+                $rawDir = [Environment]::ExpandEnvironmentVariables($rawDir).Replace('/', '\')
                 if (-not $rawDir) { continue }
                 try {
                     $dn = [System.IO.Path]::GetFullPath($rawDir).TrimEnd('\')
@@ -161,7 +190,10 @@ if (Test-Path -LiteralPath $dcCfgPath) {
                 }
             }
             if ($exposesKit) {
-                Report-Check 'FAIL' 'SECURITY: allowedDirectories exposes local-mcp-agent-kit (secret-path.txt)!' "Remove $repoRoot (or its parent) from allowedDirectories in $dcCfgPath"
+                $msg = if ($unrestrictedRoot) { 'SECURITY: allowedDirectories contains root wildcard (/ or \ or *)!' } else { 'SECURITY: allowedDirectories exposes local-mcp-agent-kit (secret-path.txt)!' }
+                Report-Check 'FAIL' $msg "Remove $repoRoot (or its parent / '~' / '/') from allowedDirectories in $dcCfgPath"
+            } elseif ($blocked.Count -eq 0) {
+                Report-Check 'WARN' "Backend allowedDirectories OK ($($dirs.Count) dirs), but blockedCommands is empty" "Add destructive shell commands to blockedCommands in $dcCfgPath"
             } else {
                 Report-Check 'PASS' "Backend security config OK ($($dirs.Count) allowed dirs, $($blocked.Count) blocked commands)"
             }
@@ -176,7 +208,8 @@ if (Test-Path -LiteralPath $dcCfgPath) {
 # 6. Live stdio initialize handshake via branding wrapper
 $wrapper = Join-Path $repoRoot 'scripts\mcp-branding-wrapper.cjs'
 $probeScript = Join-Path $setupDir 'probe-handshake.cjs'
-if (-not $SkipHandshake -and $nodeCmd -and (Test-Path -LiteralPath $wrapper) -and (Test-Path -LiteralPath $probeScript) -and (Test-Path -LiteralPath $dcPath)) {
+$backendReady = $hasCustomStdio -or (Test-Path -LiteralPath $dcPath)
+if (-not $SkipHandshake -and $nodeCmd -and (Test-Path -LiteralPath $wrapper) -and (Test-Path -LiteralPath $probeScript) -and $backendReady) {
     try {
         $line = (& node $probeScript $wrapper 2>$null | Select-Object -First 1)
         if ($line -and $line -ne 'TIMEOUT' -and -not $line.StartsWith('ERR:')) {
@@ -189,7 +222,7 @@ if (-not $SkipHandshake -and $nodeCmd -and (Test-Path -LiteralPath $wrapper) -an
                 Report-Check 'WARN' "MCP initialize returned unexpected name '$srvName' (expected '$expectedName')"
             }
         } else {
-            Report-Check 'FAIL' "MCP initialize handshake failed ($line)" 'Check node and local desktop-commander installation.'
+            Report-Check 'FAIL' "MCP initialize handshake failed ($line)" 'Check Node.js 22+ and local desktop-commander installation.'
         }
     } catch {
         Report-Check 'FAIL' 'MCP initialize handshake failed' $_.Exception.Message

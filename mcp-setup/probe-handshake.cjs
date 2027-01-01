@@ -5,7 +5,7 @@
 // Reads stdout line-by-line until the actual JSON-RPC initialize response
 // (id === 1 with result.serverInfo) arrives, ignoring any cold-start banner lines.
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const wrapperPath = process.argv[2];
 if (!wrapperPath) {
@@ -17,12 +17,38 @@ const child = spawn(process.execPath, [wrapperPath], {
   stdio: ['pipe', 'pipe', 'pipe']
 });
 
-let buf = '';
+let settled = false;
+function cleanupChild() {
+  try { child.stdin.end(); } catch {}
+  try {
+    if (process.platform === 'win32' && child.pid) {
+      spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      child.kill('SIGTERM');
+    }
+  } catch {}
+}
+
+function finish(code, output) {
+  if (settled) return;
+  settled = true;
+  clearTimeout(timer);
+  cleanupChild();
+  if (output) console.log(output);
+  process.exit(code);
+}
+
 const timer = setTimeout(() => {
-  try { child.kill(); } catch {}
-  console.log('TIMEOUT');
-  process.exit(1);
+  finish(1, 'TIMEOUT');
 }, 10000);
+
+child.stdin.on('error', () => {});
+
+let buf = '';
+let stderrSample = '';
+child.stderr.on('data', (d) => {
+  if (stderrSample.length < 300) stderrSample += d.toString('utf8');
+});
 
 child.stdout.on('data', (chunk) => {
   buf += chunk.toString('utf8');
@@ -34,10 +60,8 @@ child.stdout.on('data', (chunk) => {
     try {
       const msg = JSON.parse(line);
       if (msg && msg.id === 1 && msg.result && msg.result.serverInfo) {
-        clearTimeout(timer);
-        try { child.kill(); } catch {}
-        console.log(JSON.stringify(msg));
-        process.exit(0);
+        finish(0, JSON.stringify(msg));
+        return;
       }
     } catch {
       // Ignore non-JSON startup noise lines and keep reading
@@ -46,9 +70,14 @@ child.stdout.on('data', (chunk) => {
 });
 
 child.on('error', (err) => {
-  clearTimeout(timer);
-  console.log('ERR:' + err.message);
-  process.exit(1);
+  finish(1, 'ERR:' + err.message);
+});
+
+child.on('exit', (code) => {
+  if (!settled) {
+    const detail = stderrSample.replace(/\s+/g, ' ').trim();
+    finish(1, `ERR:Exited early (code=${code})${detail ? ': ' + detail.slice(0, 160) : ''}`);
+  }
 });
 
 child.stdin.write(JSON.stringify({

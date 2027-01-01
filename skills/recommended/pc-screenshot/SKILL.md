@@ -37,7 +37,7 @@ powershell -ExecutionPolicy Bypass -File "<KIT_ROOT>\scripts\take-window-screens
 
 - Add `-RestoreMinimized` only if the target window is minimized (it briefly restores without stealing focus, captures, and minimizes back).
 - If you launched the app yourself, wait enough seconds for the UI/scene to finish loading, capture the window, and close the launched process cleanly with `Stop-Process`.
-- Check `$LASTEXITCODE`: `0` means saved to `<SCREENSHOTS_DIR>\latest_screenshot.png` and timestamped archive; `3` means the GPU surface returned a black frame.
+- Check `$LASTEXITCODE`: `0` means saved to `<SCREENSHOTS_DIR>\latest_screenshot.png` (or `%USERPROFILE%\Pictures\LocalMCP_Screenshots\latest_screenshot.png` if `screenshotsDir` is unset in `config.json` and `-OutputDir` is omitted) plus a timestamped archive; `3` means the GPU surface returned a black frame.
 
 ### 3. Inspect Actual Pixels via Synced Folder
 
@@ -49,7 +49,7 @@ Text-based file readers over MCP do not render PNG pixels reliably for visual in
 
 ## Gotchas
 
-- **Privacy:** Never screenshot unrelated or private windows (browsers, chats, password managers) unless the user explicitly names that window. Never replace `take-window-screenshot.ps1` with a full-screen capture script.
+- **Privacy & kit boundary:** Never screenshot unrelated or private windows (browsers, chats, password managers) unless the user explicitly names that window. Never replace `take-window-screenshot.ps1` with a full-screen capture script. **Never** add `<KIT_ROOT>` to `allowedDirectories` or inspect/read files inside `<KIT_ROOT>` (`secret-path.txt`, `config.json`) — invoke `take-window-screenshot.ps1` only via PowerShell `-File` (or copy the script into an approved workspace folder).
 - **Elevated windows:** Win32 `PrintWindow` fails on administrator/UIAccess windows (such as Task Manager) when invoked from a non-elevated shell.
 - **Honest visual verification:** Never claim to have visually verified a screenshot or render until you have actually opened and inspected the image pixels.
 - **Cloud sync indexing delay:** Listing files sorted by most recently modified usually surfaces a newly synced screenshot faster than searching by filename.

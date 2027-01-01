@@ -8,6 +8,7 @@ This folder contains everything needed to configure, secure, and verify your sel
 - [`config.example.json`](./config.example.json) — template for the root `config.json` (git-ignored)
 - [`desktop-commander.config.example.json`](./desktop-commander.config.example.json) — safe template for `%USERPROFILE%\.claude-server-commander\config.json`
 - [`verify-setup.ps1`](./verify-setup.ps1) — automated check for Node.js, local packages, Tailscale Funnel, security config, and live MCP `initialize` handshake
+- [`probe-handshake.cjs`](./probe-handshake.cjs) — helper script used by `verify-setup.ps1` to verify the live stdio `initialize` response safely on Windows PowerShell 5.1
 
 ---
 
@@ -51,16 +52,18 @@ Before exposing the bridge, restrict which directories and shell commands the de
 Double-click **`Setup-Local-MCP.cmd`** in the repository root (or run `.\Start-Local-MCP.cmd setup`):
 
 Inside the menu you can configure:
-- **`[1]` Connector name** — default `@Local MCP` (sent automatically in MCP `initialize` via `scripts/mcp-branding-wrapper.cjs`)
+- **`[1]` Connector name** — default `Local MCP` without `@` (sent automatically in MCP `initialize` via `scripts/mcp-branding-wrapper.cjs`)
 - **`[2]` Local port** — default `8000`
 - **`[3]` Auto-start with PC** — creates/removes a minimized Windows Startup shortcut (no admin rights required)
-- **`[4]` Live diff console log** — real-time `CREATE / EDIT (+added / -removed) / RUN / ERROR` output
-- **`[5]` Save change log file** — persists file-change history to `%TEMP%\local-mcp-logs\changes-history.log`
+- **`[4]` Live diff console log** — real-time `CREATE / WRITE / EDIT (+added / -removed) / RUN / LIST / ERROR` output
+- **`[5]` Save change log file** — persists mutating file/command history to `%TEMP%\local-mcp-logs\changes-history.log`
 - **`[6]` Screenshots sync dir** — optional folder (e.g. Google Drive `G:\My Drive\Agent_Screenshots`) to sync `Pictures\Screenshots` as `latest_screenshot.png`
-- **`[7]` Idle watchdog** — default timeout and action (`Stop Tunnel only`, `Shutdown PC`, or `Sleep PC`)
+- **`[7]` Idle watchdog** — off by default (`0`); enter `1–240` min to auto-run the watchdog with the bridge (`[1]` Stop Tunnel only, `[2]` Shutdown PC, or `[3]` Sleep PC), or enter `0`/`OFF` to disable
+- **`[8]` npm dependencies** — install or update local `supergateway` + `@wonderwhy-er/desktop-commander`
+- **`[9]` Rotate secret URL path** — generate a new random `/mcp-<hex>` secret path in `secret-path.txt`
 - **`[V]` Verify setup** — runs `mcp-setup\verify-setup.ps1`
 
-Press **`[S]`** to save `config.json` (git-ignored) or **`[R]`** to save and start the bridge immediately.
+Press **`[S]`** to save `config.json` (git-ignored), **`[R]`** to save and start the bridge immediately, or **`[Q]`** to quit.
 
 ---
 

@@ -1,13 +1,56 @@
-﻿param(
+param(
     [int]$Port = 0,
     [switch]$RotateSecret
 )
 
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+try {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = $OutputEncoding
+} catch {}
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
+
+function Invoke-NativeCommand {
+    param(
+        [string]$FilePath,
+        [string[]]$Arguments = @()
+    )
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & $FilePath @Arguments 2>&1
+        $code = $LASTEXITCODE
+        return @{
+            ExitCode = $code
+            Output   = @($out | ForEach-Object { [string]$_ })
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+function Normalize-DirectoryInput {
+    param([string]$RawPath)
+    if ([string]::IsNullOrWhiteSpace($RawPath)) { return '' }
+    $p = [Environment]::ExpandEnvironmentVariables($RawPath.Trim().Trim('"').Trim())
+    if ($p.Contains('"')) {
+        Write-Host "WARN: Ignoring directory path containing quotes: $RawPath" -ForegroundColor Yellow
+        return ''
+    }
+    if ($p.Length -gt 3) {
+        $p = $p.TrimEnd('\', '/')
+    }
+    return $p
+}
+
+function Test-ValidCorsOrigin {
+    param([string]$Origin)
+    if ([string]::IsNullOrWhiteSpace($Origin)) { return $false }
+    $clean = $Origin.Trim().TrimEnd('/')
+    return ($clean -match '^https?://[a-zA-Z0-9._-]+(:\d{1,5})?$')
+}
 
 function Load-KitConfig {
     param([string]$RootDir)
@@ -28,21 +71,71 @@ function Load-KitConfig {
     if (Test-Path -LiteralPath $cfgPath) {
         try {
             $raw = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($raw.connectorName) { $defaults.connectorName = [string]$raw.connectorName }
-            if ($raw.port) { $defaults.port = [int]$raw.port }
-            if ($null -ne $raw.enableDiffLog) { $defaults.enableDiffLog = [bool]$raw.enableDiffLog }
-            if ($null -ne $raw.saveChangeLogFile) { $defaults.saveChangeLogFile = [bool]$raw.saveChangeLogFile }
-            if ($raw.corsOrigins) { $defaults.corsOrigins = @($raw.corsOrigins | ForEach-Object { [string]$_ }) }
-            if ($null -ne $raw.screenshotsDir) { $defaults.screenshotsDir = [Environment]::ExpandEnvironmentVariables([string]$raw.screenshotsDir) }
-            if ($raw.maxScreenshotArchive) { $defaults.maxScreenshotArchive = [int]$raw.maxScreenshotArchive }
-            if ($null -ne $raw.idleMinutes) { $defaults.idleMinutes = [int]$raw.idleMinutes }
-            if ($raw.idleAction) { $defaults.idleAction = [string]$raw.idleAction }
-            if ($raw.shortPathPrefixes) {
-                $defaults.shortPathPrefixes = @($raw.shortPathPrefixes | ForEach-Object {
+            if ($null -ne $raw.PSObject.Properties['connectorName'] -and -not [string]::IsNullOrWhiteSpace([string]$raw.connectorName)) {
+                $defaults.connectorName = ([string]$raw.connectorName).Trim().TrimStart('@')
+                if (-not $defaults.connectorName) { $defaults.connectorName = 'Local MCP' }
+            }
+            if ($null -ne $raw.PSObject.Properties['port'] -and $null -ne $raw.port) {
+                $pVal = [int]$raw.port
+                if ($pVal -ge 1024 -and $pVal -le 65535) {
+                    $defaults.port = $pVal
+                } else {
+                    Write-Host "WARN: Invalid port '$pVal' in config.json (expected 1024-65535); using 8000." -ForegroundColor Yellow
+                }
+            }
+            if ($null -ne $raw.PSObject.Properties['enableDiffLog'] -and $null -ne $raw.enableDiffLog) {
+                $defaults.enableDiffLog = [bool]$raw.enableDiffLog
+            }
+            if ($null -ne $raw.PSObject.Properties['saveChangeLogFile'] -and $null -ne $raw.saveChangeLogFile) {
+                $defaults.saveChangeLogFile = [bool]$raw.saveChangeLogFile
+            }
+            if ($null -ne $raw.PSObject.Properties['corsOrigins'] -and $null -ne $raw.corsOrigins) {
+                $validOrigins = @()
+                foreach ($o in @($raw.corsOrigins)) {
+                    $os = ([string]$o).Trim().TrimEnd('/')
+                    if (Test-ValidCorsOrigin $os) {
+                        $validOrigins += $os
+                    } elseif ($os) {
+                        Write-Host "WARN: Skipping invalid corsOrigin '$os' in config.json." -ForegroundColor Yellow
+                    }
+                }
+                $defaults.corsOrigins = $validOrigins
+            }
+            if ($null -ne $raw.PSObject.Properties['screenshotsDir'] -and $null -ne $raw.screenshotsDir) {
+                $defaults.screenshotsDir = Normalize-DirectoryInput ([string]$raw.screenshotsDir)
+            }
+            if ($null -ne $raw.PSObject.Properties['maxScreenshotArchive'] -and $null -ne $raw.maxScreenshotArchive) {
+                $mVal = [int]$raw.maxScreenshotArchive
+                if ($mVal -ge 1 -and $mVal -le 1000) {
+                    $defaults.maxScreenshotArchive = $mVal
+                } else {
+                    Write-Host "WARN: Invalid maxScreenshotArchive '$mVal' (expected 1-1000); using 30." -ForegroundColor Yellow
+                }
+            }
+            if ($null -ne $raw.PSObject.Properties['idleMinutes'] -and $null -ne $raw.idleMinutes) {
+                $iVal = [int]$raw.idleMinutes
+                if ($iVal -ge 0 -and $iVal -le 1440) {
+                    $defaults.idleMinutes = $iVal
+                } else {
+                    Write-Host "WARN: Invalid idleMinutes '$iVal' (expected 0-1440); disabling watchdog." -ForegroundColor Yellow
+                }
+            }
+            if ($null -ne $raw.PSObject.Properties['idleAction'] -and $null -ne $raw.idleAction) {
+                $actVal = ([string]$raw.idleAction).Trim()
+                if ($actVal -in @('Tunnel', 'ShutdownPC', 'SleepPC')) {
+                    $defaults.idleAction = $actVal
+                } else {
+                    Write-Host "WARN: Invalid idleAction '$actVal' in config.json; using Tunnel." -ForegroundColor Yellow
+                }
+            }
+            if ($null -ne $raw.PSObject.Properties['shortPathPrefixes'] -and $null -ne $raw.shortPathPrefixes) {
+                $defaults.shortPathPrefixes = @($raw.shortPathPrefixes | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object {
                     [Environment]::ExpandEnvironmentVariables([string]$_)
                 })
             }
-            if ($raw.stdioCommand) { $defaults.stdioCommand = [Environment]::ExpandEnvironmentVariables([string]$raw.stdioCommand) }
+            if ($null -ne $raw.PSObject.Properties['stdioCommand'] -and $null -ne $raw.stdioCommand) {
+                $defaults.stdioCommand = [Environment]::ExpandEnvironmentVariables(([string]$raw.stdioCommand).Trim())
+            }
         } catch {
             Write-Host "WARN: Failed to parse config.json, using defaults: $($_.Exception.Message)" -ForegroundColor Yellow
         }
@@ -58,20 +151,20 @@ function Find-Tailscale {
         'C:\Program Files (x86)\Tailscale\tailscale.exe'
     )
     foreach ($p in $candidates) {
-        if (Test-Path $p) { return $p }
+        if (Test-Path -LiteralPath $p) { return $p }
     }
-    throw 'tailscale.exe not found. Install Tailscale: winget install --id Tailscale.Tailscale'
+    return $null
 }
 
 function Get-OrCreateSecretPath {
     param([string]$SecretFile, [bool]$ForceRotate)
-    if (-not $ForceRotate -and (Test-Path $SecretFile)) {
-        $existing = (Get-Content $SecretFile -Raw).Trim()
+    if (-not $ForceRotate -and (Test-Path -LiteralPath $SecretFile)) {
+        $existing = ([string](Get-Content -LiteralPath $SecretFile -Raw -ErrorAction SilentlyContinue)).Trim()
         if ($existing -match '^/mcp-[0-9a-f]{24,}$') {
             return $existing
         }
     }
-    $bytes = New-Object byte[] 12
+    $bytes = New-Object byte[] 16
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
     $hex = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
@@ -180,6 +273,7 @@ function Show-McpLogLine {
                 $short = Format-ShortPath $path $ShortPrefixes
                 $mode = [string]$a.mode
                 $lines = Get-TextLineCount ([string]$a.content)
+                $exists = (-not [string]::IsNullOrWhiteSpace($path)) -and (Test-Path -LiteralPath $path)
                 if ($mode -eq 'append') {
                     $Stats.Added += $lines
                     Write-HistoryEntry ("APPEND  {0} (+{1} lines)" -f $short, $lines)
@@ -187,7 +281,7 @@ function Show-McpLogLine {
                         Write-Host ("[{0}] APPEND  {1} " -f $ts, $short) -ForegroundColor Cyan -NoNewline
                         Write-Host ("(+{0} lines)" -f $lines) -ForegroundColor Green
                     }
-                } elseif (-not (Test-Path -LiteralPath $path)) {
+                } elseif (-not $exists) {
                     $Stats.Created++
                     $Stats.Added += $lines
                     Write-HistoryEntry ("CREATE  {0} (+{1} lines)" -f $short, $lines)
@@ -269,15 +363,40 @@ function Show-McpLogLine {
 
 $cfg = Load-KitConfig -RootDir $repoRoot
 if ($Port -le 0) { $Port = $cfg.port }
+if ($Port -lt 1024 -or $Port -gt 65535) {
+    Write-Host "Invalid port '$Port'. Must be between 1024 and 65535." -ForegroundColor Red
+    exit 1
+}
 
 $tailscaleExe = Find-Tailscale
-$nodeExe = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
-if (-not $nodeExe) { $nodeExe = (Get-Command node -ErrorAction Stop).Source }
-$npxCmd = (Get-Command npx.cmd -ErrorAction SilentlyContinue).Source
-if (-not $npxCmd) { $npxCmd = (Get-Command npx -ErrorAction SilentlyContinue).Source }
+if (-not $tailscaleExe) {
+    Write-Host 'tailscale.exe not found. Install Tailscale: winget install --id Tailscale.Tailscale' -ForegroundColor Red
+    Write-Host 'See mcp-setup\TAILSCALE_SETUP.md for setup instructions.' -ForegroundColor Gray
+    exit 1
+}
+
+$nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
+if (-not $nodeCmd) { $nodeCmd = Get-Command node -ErrorAction SilentlyContinue }
+if (-not $nodeCmd) {
+    Write-Host 'Node.js not found on PATH. Install Node.js 22+ LTS: winget install OpenJS.NodeJS.LTS' -ForegroundColor Red
+    exit 1
+}
+$nodeExe = $nodeCmd.Source
+
+$nodeVerRes = Invoke-NativeCommand -FilePath $nodeExe -Arguments @('-v')
+$nodeVerStr = ($nodeVerRes.Output | Select-Object -First 1)
+if ($nodeVerStr -match '^v(\d+)\.(\d+)') {
+    $nMaj = [int]$Matches[1]; $nMin = [int]$Matches[2]
+    if ($nMaj -lt 22) {
+        Write-Host "Node.js $nodeVerStr is too old (requires Node.js 22+ LTS). Run: winget install OpenJS.NodeJS.LTS" -ForegroundColor Red
+        exit 1
+    } elseif ($nMaj -eq 22 -and $nMin -lt 12) {
+        Write-Host "WARN: Node.js $nodeVerStr detected; 22.12+ LTS is recommended." -ForegroundColor Yellow
+    }
+}
 
 if (Test-PortOpen -TargetPort $Port) {
-    Write-Host "Port $Port is already in use (an older Local MCP tunnel window may still be running). Close it and try again." -ForegroundColor Red
+    Write-Host "Port $Port is already in use (an older Local MCP bridge window may still be running). Close it and try again." -ForegroundColor Red
     exit 1
 }
 
@@ -288,12 +407,13 @@ $logDir = Join-Path $env:TEMP 'local-mcp-logs'
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $gwOut = Join-Path $logDir 'supergateway.out.log'
 $gwErr = Join-Path $logDir 'supergateway.err.log'
-Remove-Item $gwOut, $gwErr -Force -ErrorAction SilentlyContinue
+$watchdogSentinel = Join-Path $logDir 'watchdog-stopping.flag'
+Remove-Item -LiteralPath $gwOut, $gwErr, $watchdogSentinel -Force -ErrorAction SilentlyContinue
 
 $gwProc = $null
 $watcherProc = $null
 $watchdogProc = $null
-$funnelEnabled = $false
+$funnelAttempted = $false
 
 try {
     try { $Host.UI.RawUI.WindowTitle = 'Local MCP Bridge (Tailscale Funnel)' } catch {}
@@ -301,37 +421,50 @@ try {
     Write-Host '[1/4] Checking Tailscale status...' -ForegroundColor Cyan
     $dnsName = $null
     $lastState = ''
-    for ($attempt = 1; $attempt -le 10; $attempt++) {
-        $tsStatusRaw = & $tailscaleExe status --json 2>&1
-        if ($LASTEXITCODE -eq 0) {
+    $hasMagicDns = $false
+    for ($attempt = 1; $attempt -le 30; $attempt++) {
+        $tsRes = Invoke-NativeCommand -FilePath $tailscaleExe -Arguments @('status', '--json')
+        if ($tsRes.ExitCode -eq 0 -and $tsRes.Output.Count -gt 0) {
             try {
-                $tsStatus = ($tsStatusRaw -join "`n") | ConvertFrom-Json
-                $lastState = $tsStatus.BackendState
-                if ($tsStatus.BackendState -eq 'Stopped' -and $attempt -eq 1) {
-                    Write-Host 'Tailscale is stopped — running tailscale up...' -ForegroundColor Yellow
-                    & $tailscaleExe up 2>$null | Out-Null
+                $tsStatus = ($tsRes.Output -join "`n") | ConvertFrom-Json
+                $lastState = [string]$tsStatus.BackendState
+                if ($lastState -eq 'Stopped' -and $attempt -eq 1) {
+                    Write-Host 'Tailscale is stopped -- running tailscale up...' -ForegroundColor Yellow
+                    [void](Invoke-NativeCommand -FilePath $tailscaleExe -Arguments @('up'))
                     Start-Sleep -Seconds 2
                     continue
                 }
-                if ($tsStatus.Self -and $tsStatus.Self.DNSName) {
+                if ($lastState -eq 'Running' -and $tsStatus.Self -and $tsStatus.Self.DNSName) {
                     $dnsName = $tsStatus.Self.DNSName.TrimEnd('.')
+                    $hasMagicDns = -not [string]::IsNullOrWhiteSpace([string]$tsStatus.MagicDNSSuffix)
                     break
                 }
             } catch {}
         }
-        if ($attempt -lt 10) { Start-Sleep -Seconds 1 }
+        if ($attempt -lt 30) { Start-Sleep -Seconds 1 }
     }
     if (-not $dnsName) {
         Write-Host "Tailscale is not ready (state: '$lastState'). Check the Tailscale tray icon (must be Connected) and retry." -ForegroundColor Red
+        exit 1
+    }
+    if (-not $hasMagicDns) {
+        Write-Host 'Tailscale MagicDNS appears disabled. Enable MagicDNS at https://login.tailscale.com/admin/dns (see mcp-setup\TAILSCALE_SETUP.md).' -ForegroundColor Red
         exit 1
     }
 
     $wrapperScript = Join-Path $scriptDir 'mcp-branding-wrapper.cjs'
     $safeConnectorName = ($cfg.connectorName -replace '"', '')
     $localDc = Join-Path $repoRoot 'node_modules\@wonderwhy-er\desktop-commander\dist\index.js'
+    $localGw = Join-Path $repoRoot 'node_modules\supergateway\dist\index.js'
+
+    if (-not (Test-Path -LiteralPath $localGw)) {
+        Write-Host 'Local npm dependencies are not installed yet.' -ForegroundColor Red
+        Write-Host 'Run: .\Start-Local-MCP.cmd install   (or open Setup-Local-MCP.cmd -> [8])' -ForegroundColor Yellow
+        exit 1
+    }
 
     if (Test-Path -LiteralPath $wrapperScript) {
-        $backendHint = if ($cfg.stdioCommand) { 'custom stdioCommand' } elseif (Test-Path -LiteralPath $localDc) { 'fast local node' } else { 'npx fallback — run npm install for 6x faster calls' }
+        $backendHint = if ($cfg.stdioCommand) { 'custom stdioCommand' } elseif (Test-Path -LiteralPath $localDc) { 'fast local node' } else { 'npx fallback -- run .\Start-Local-MCP.cmd install for 6x faster calls' }
         Write-Host "[2/4] Starting '$safeConnectorName' backend ($backendHint, 127.0.0.1:$Port$secretPath)..." -ForegroundColor Cyan
         # Use relative path with WorkingDirectory = $repoRoot so paths containing spaces never break quoting
         $stdioCmd = 'node scripts/mcp-branding-wrapper.cjs'
@@ -343,12 +476,14 @@ try {
         Write-Host "[2/4] Starting '$safeConnectorName' backend (fast local node, 127.0.0.1:$Port$secretPath)..." -ForegroundColor Cyan
     } else {
         $stdioCmd = 'npx -y @wonderwhy-er/desktop-commander'
-        Write-Host "[2/4] Starting '$safeConnectorName' backend (npx fallback — run 'npm install' for 6x faster calls)..." -ForegroundColor Yellow
+        Write-Host "[2/4] Starting '$safeConnectorName' backend (npx fallback -- run '.\Start-Local-MCP.cmd install')..." -ForegroundColor Yellow
     }
 
     $corsList = @("https://$dnsName")
     foreach ($origin in $cfg.corsOrigins) {
-        if ($origin -and ($corsList -notcontains $origin)) { $corsList += $origin }
+        if ($origin -and (Test-ValidCorsOrigin $origin) -and ($corsList -notcontains $origin)) {
+            $corsList += $origin
+        }
     }
     $corsArgs = @()
     foreach ($origin in $corsList) {
@@ -356,26 +491,16 @@ try {
         $corsArgs += "`"$origin`""
     }
 
-    $localGw = Join-Path $repoRoot 'node_modules\supergateway\dist\index.js'
-    $commonArgs = @(
+    $gwArgs = (@(
+        'node_modules/supergateway/dist/index.js',
         '--stdio', "`"$($stdioCmd -replace '"', '\"')`"",
         '--outputTransport', 'streamableHttp',
         '--host', '127.0.0.1',
         '--port', "$Port",
         '--streamableHttpPath', $secretPath
-    ) + $corsArgs
+    ) + $corsArgs) -join ' '
 
-    if (Test-Path -LiteralPath $localGw) {
-        $gwFile = $nodeExe
-        $gwArgs = (@('node_modules/supergateway/dist/index.js') + $commonArgs) -join ' '
-    } elseif ($npxCmd) {
-        $gwFile = $npxCmd
-        $gwArgs = (@('-y', 'supergateway') + $commonArgs) -join ' '
-    } else {
-        throw "supergateway not found. Run 'npm install' in $repoRoot first."
-    }
-
-    $gwProc = Start-Process -FilePath $gwFile `
+    $gwProc = Start-Process -FilePath $nodeExe `
         -WorkingDirectory $repoRoot `
         -ArgumentList $gwArgs `
         -NoNewWindow -PassThru `
@@ -386,8 +511,8 @@ try {
     for ($i = 0; $i -lt 90; $i++) {
         if ($gwProc.HasExited) {
             Write-Host 'supergateway exited unexpectedly. Log output:' -ForegroundColor Red
-            if (Test-Path $gwErr) { Get-Content $gwErr -Tail 25 }
-            if (Test-Path $gwOut) { Get-Content $gwOut -Tail 25 }
+            if (Test-Path -LiteralPath $gwErr) { Get-Content -LiteralPath $gwErr -Tail 25 }
+            if (Test-Path -LiteralPath $gwOut) { Get-Content -LiteralPath $gwOut -Tail 25 }
             exit 1
         }
         if (Test-PortOpen -TargetPort $Port) {
@@ -403,27 +528,30 @@ try {
     }
 
     Write-Host "[3/4] Enabling Tailscale Funnel -> https://$dnsName ..." -ForegroundColor Cyan
-    $funnelOut = & $tailscaleExe funnel --bg --https=443 $Port 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $funnelAttempted = $true
+    $funnelRes = Invoke-NativeCommand -FilePath $tailscaleExe -Arguments @('funnel', '--bg', '--https=443', "$Port")
+    if ($funnelRes.ExitCode -ne 0) {
         Write-Host 'Failed to enable Tailscale Funnel:' -ForegroundColor Red
-        Write-Host $funnelOut
+        foreach ($fl in $funnelRes.Output) { Write-Host $fl }
         exit 1
     }
-    $funnelEnabled = $true
 
     $watcherScript = Join-Path $scriptDir 'watch-screenshots.ps1'
     if ($cfg.screenshotsDir -and (Test-Path -LiteralPath $watcherScript)) {
         Write-Host "[4/4] Starting screenshot sync -> $($cfg.screenshotsDir) ..." -ForegroundColor Cyan
         $watchOut = Join-Path $logDir 'screenshot-watcher.out.log'
         $watchErr = Join-Path $logDir 'screenshot-watcher.err.log'
-        $watcherProc = Start-Process -FilePath 'powershell.exe' `
-            -WorkingDirectory $repoRoot `
-            -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File scripts\watch-screenshots.ps1 -TargetDir `"$($cfg.screenshotsDir)`" -MaxArchive $($cfg.maxScreenshotArchive)" `
-            -NoNewWindow -PassThru `
-            -RedirectStandardOutput $watchOut `
-            -RedirectStandardError $watchErr
+        $safeShotsDir = Normalize-DirectoryInput $cfg.screenshotsDir
+        if ($safeShotsDir) {
+            $watcherProc = Start-Process -FilePath 'powershell.exe' `
+                -WorkingDirectory $repoRoot `
+                -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File scripts\watch-screenshots.ps1 -TargetDir `"$safeShotsDir`" -MaxArchive $($cfg.maxScreenshotArchive)" `
+                -NoNewWindow -PassThru `
+                -RedirectStandardOutput $watchOut `
+                -RedirectStandardError $watchErr
+        }
     } else {
-        Write-Host '[4/4] Screenshot auto-sync skipped (set screenshotsDir in config.json to enable).' -ForegroundColor DarkGray
+        Write-Host '[4/4] Screenshot auto-sync skipped (set screenshotsDir in Setup-Local-MCP.cmd to enable).' -ForegroundColor DarkGray
     }
 
     $watchdogScript = Join-Path $scriptDir 'watch-idle-stop.ps1'
@@ -432,7 +560,7 @@ try {
         $wdErr = Join-Path $logDir 'idle-watchdog.err.log'
         $watchdogProc = Start-Process -FilePath 'powershell.exe' `
             -WorkingDirectory $repoRoot `
-            -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File scripts\watch-idle-stop.ps1 -IdleMinutes $([int]$cfg.idleMinutes) -Action $($cfg.idleAction)" `
+            -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File scripts\watch-idle-stop.ps1 -IdleMinutes $([int]$cfg.idleMinutes) -Action `"$($cfg.idleAction)`" -BridgePid $PID -GatewayPid $($gwProc.Id) -Quiet" `
             -NoNewWindow -PassThru `
             -RedirectStandardOutput $wdOut `
             -RedirectStandardError $wdErr
@@ -450,13 +578,13 @@ try {
     Write-Host "  MCP URL        : $fullUrl" -ForegroundColor Yellow
     Write-Host ''
     Write-Host '  Add this permanent URL once in your MCP client (e.g. Gemini Custom Connectors):' -ForegroundColor White
-    Write-Host "  https://gemini.google.com/customize/connectors -> + Custom -> Name: $safeConnectorName" -ForegroundColor White
+    Write-Host "  https://gemini.google.com/customize/connectors -> + Custom (auto-detects '$safeConnectorName')" -ForegroundColor White
     Write-Host "  Backend config : $env:USERPROFILE\.claude-server-commander\config.json" -ForegroundColor Gray
     if ($cfg.screenshotsDir) {
         Write-Host "  Screenshots    : Pictures\Screenshots -> $($cfg.screenshotsDir)\latest_screenshot.png" -ForegroundColor Gray
     }
     $historyLogPath = if ($cfg.saveChangeLogFile) { Join-Path $logDir 'changes-history.log' } else { '' }
-    $liveLogLabel = if ($cfg.enableDiffLog) { 'ON (CREATE / EDIT +added/-removed / RUN / ERROR)' } else { 'OFF (errors only)' }
+    $liveLogLabel = if ($cfg.enableDiffLog) { 'ON (CREATE / WRITE / EDIT +added/-removed / RUN / ERROR)' } else { 'OFF (errors only)' }
     Write-Host "  Live log       : $liveLogLabel" -ForegroundColor Gray
     if ($historyLogPath) {
         Write-Host "  Change history : $historyLogPath" -ForegroundColor Gray
@@ -467,7 +595,7 @@ try {
         Write-Host '  Idle watchdog  : OFF' -ForegroundColor Gray
     }
     Write-Host ''
-    Write-Host '  Press Ctrl+C when done: Tailscale Funnel, supergateway, and watcher stop cleanly.' -ForegroundColor Cyan
+    Write-Host '  Press Ctrl+C when done (avoid closing via [X] so Tailscale Funnel shuts down cleanly).' -ForegroundColor Cyan
     Write-Host '======================================================================' -ForegroundColor Green
     Write-Host ''
 
@@ -513,11 +641,14 @@ finally {
     if ($sessionStats -and ($sessionStats.Created -gt 0 -or $sessionStats.Edited -gt 0)) {
         Write-Host ("Session summary: {0} files created, {1} edits (+{2} / -{3} lines)." -f $sessionStats.Created, $sessionStats.Edited, $sessionStats.Added, $sessionStats.Removed) -ForegroundColor Cyan
     }
-    Write-Host 'Stopping Tailscale Funnel, supergateway, and screenshot watcher...' -ForegroundColor Gray
-    if ($funnelEnabled) {
-        try { & $tailscaleExe funnel --https=443 off 2>$null | Out-Null } catch {}
+    Write-Host 'Stopping Tailscale Funnel, supergateway, and background watchers...' -ForegroundColor Gray
+    if ($funnelAttempted) {
+        try { [void](Invoke-NativeCommand -FilePath $tailscaleExe -Arguments @('funnel', '--https=443', 'off')) } catch {}
     }
-    if ($watchdogProc) { Stop-ProcessTree -ProcessId $watchdogProc.Id }
+    # Do not kill the watchdog if the watchdog itself triggered this shutdown (so ShutdownPC/SleepPC completes)
+    if ($watchdogProc -and -not (Test-Path -LiteralPath $watchdogSentinel)) {
+        Stop-ProcessTree -ProcessId $watchdogProc.Id
+    }
     if ($watcherProc) { Stop-ProcessTree -ProcessId $watcherProc.Id }
     if ($gwProc) { Stop-ProcessTree -ProcessId $gwProc.Id }
     Write-Host 'Done. Local MCP bridge stopped cleanly.' -ForegroundColor Green

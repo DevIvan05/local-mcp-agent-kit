@@ -1,8 +1,12 @@
 param(
     [int]$IdleMinutes = 0,
-    [ValidateSet('Tunnel', 'ShutdownPC', 'SleepPC')]
+    [ValidateSet('', 'Tunnel', 'ShutdownPC', 'SleepPC')]
     [string]$Action = '',
-    [int]$PollSeconds = 10
+    [ValidateRange(1, 3600)]
+    [int]$PollSeconds = 10,
+    [int]$BridgePid = 0,
+    [int]$GatewayPid = 0,
+    [switch]$Quiet
 )
 
 $ErrorActionPreference = 'Continue'
@@ -18,8 +22,13 @@ $cfgPath = Join-Path $repoRoot 'config.json'
 if (Test-Path -LiteralPath $cfgPath) {
     try {
         $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($IdleMinutes -le 0 -and $cfg.idleMinutes) { $IdleMinutes = [int]$cfg.idleMinutes }
-        if (-not $Action -and $cfg.idleAction) { $Action = [string]$cfg.idleAction }
+        if ($IdleMinutes -le 0 -and $null -ne $cfg.PSObject.Properties['idleMinutes'] -and $null -ne $cfg.idleMinutes -and [int]$cfg.idleMinutes -gt 0) {
+            $IdleMinutes = [int]$cfg.idleMinutes
+        }
+        if (-not $Action -and $null -ne $cfg.PSObject.Properties['idleAction'] -and $cfg.idleAction) {
+            $actVal = ([string]$cfg.idleAction).Trim()
+            if ($actVal -in @('Tunnel', 'ShutdownPC', 'SleepPC')) { $Action = $actVal }
+        }
     } catch {}
 }
 if ($IdleMinutes -le 0) { $IdleMinutes = 8 }
@@ -29,6 +38,7 @@ $logDir = Join-Path $env:TEMP 'local-mcp-logs'
 $outLog = Join-Path $logDir 'supergateway.out.log'
 $errLog = Join-Path $logDir 'supergateway.err.log'
 $watchLog = Join-Path $logDir 'idle-watchdog.log'
+$sentinelFile = Join-Path $logDir 'watchdog-stopping.flag'
 
 # Prevent Windows from sleeping while the watchdog is active (monitor may still turn off)
 Add-Type -TypeDefinition @"
@@ -56,7 +66,7 @@ function Write-WatchLog([string]$Message) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     $line = "[$ts] $Message"
     try {
-        if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
         Add-Content -Path $watchLog -Value $line -Encoding UTF8
     } catch {}
 }
@@ -64,8 +74,8 @@ function Write-WatchLog([string]$Message) {
 function Get-LogSignature {
     $sig = @()
     foreach ($p in @($outLog, $errLog)) {
-        if (Test-Path $p) {
-            $fi = Get-Item $p -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $p) {
+            $fi = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue
             if ($fi) { $sig += "$($fi.Length):$($fi.LastWriteTimeUtc.Ticks)" }
         } else {
             $sig += 'missing'
@@ -74,12 +84,56 @@ function Get-LogSignature {
     return ($sig -join '|')
 }
 
+function Get-DescendantPids {
+    param([int[]]$RootPids, $AllProcs)
+    $set = New-Object 'System.Collections.Generic.HashSet[int]'
+    $queue = New-Object 'System.Collections.Generic.Queue[int]'
+    foreach ($r in $RootPids) {
+        if ($r -gt 0 -and $set.Add($r)) { $queue.Enqueue($r) }
+    }
+    while ($queue.Count -gt 0) {
+        $curr = $queue.Dequeue()
+        foreach ($p in $AllProcs) {
+            if ([int]$p.ParentProcessId -eq $curr) {
+                $cid = [int]$p.ProcessId
+                if ($cid -ne $PID -and $set.Add($cid)) { $queue.Enqueue($cid) }
+            }
+        }
+    }
+    return $set
+}
+
 function Test-LocalMcpBusy {
     try {
-        $procs = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue
-        foreach ($p in $procs) {
+        $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        $rootNorm = $repoRoot.TrimEnd('\')
+        $gwPids = @()
+        if ($GatewayPid -gt 0) {
+            $gwPids += $GatewayPid
+        } else {
+            foreach ($p in $allProcs) {
+                $cmd = [string]$p.CommandLine
+                if ($cmd -match 'supergateway' -and ($cmd.IndexOf($rootNorm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or $cmd -match 'mcp-branding-wrapper\.cjs')) {
+                    $gwPids += [int]$p.ProcessId
+                }
+            }
+        }
+
+        if ($gwPids.Count -gt 0) {
+            $desc = Get-DescendantPids -RootPids $gwPids -AllProcs $allProcs
+            foreach ($p in $allProcs) {
+                $id = [int]$p.ProcessId
+                if ($id -ne $PID -and ($gwPids -notcontains $id) -and $desc.Contains($id)) {
+                    return $true
+                }
+            }
+            return $false
+        }
+
+        foreach ($p in $allProcs) {
             $cmd = [string]$p.CommandLine
-            if (($cmd -match 'desktop-commander' -or $cmd -match 'mcp-branding-wrapper\.cjs') -and $cmd -notmatch 'supergateway') {
+            if ($p.ProcessId -ne $PID -and $cmd.IndexOf($rootNorm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+                $cmd -match 'mcp-branding-wrapper\.cjs|desktop-commander' -and $cmd -notmatch 'supergateway') {
                 return $true
             }
         }
@@ -88,35 +142,56 @@ function Test-LocalMcpBusy {
 }
 
 function Stop-LocalMcpCleanly {
-    Write-Host ''
-    Write-Host 'Stopping Tailscale Funnel and Local MCP bridge...' -ForegroundColor Yellow
+    if (-not $Quiet) {
+        Write-Host ''
+        Write-Host 'Stopping Tailscale Funnel and Local MCP bridge...' -ForegroundColor Yellow
+    }
     Write-WatchLog 'Stopping Tailscale Funnel and Local MCP processes.'
+
+    try {
+        if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
+        [System.IO.File]::WriteAllText($sentinelFile, "$PID", [System.Text.UTF8Encoding]::new($false))
+    } catch {}
 
     $tsExe = (Get-Command tailscale -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
     if (-not $tsExe) {
-        $candidate = 'C:\Program Files\Tailscale\tailscale.exe'
-        if (Test-Path $candidate) { $tsExe = $candidate }
+        foreach ($candidate in @('C:\Program Files\Tailscale\tailscale.exe', 'C:\Program Files (x86)\Tailscale\tailscale.exe')) {
+            if (Test-Path -LiteralPath $candidate) { $tsExe = $candidate; break }
+        }
     }
     if ($tsExe) {
         try { & $tsExe funnel --https=443 off 2>$null | Out-Null } catch {}
     }
 
     try {
-        $targets = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-            $_.ProcessId -ne $PID -and (
-                $_.CommandLine -match 'start-local-mcp\.ps1' -or
-                $_.CommandLine -match 'watch-screenshots\.ps1' -or
-                $_.CommandLine -match 'mcp-branding-wrapper\.cjs' -or
-                $_.CommandLine -match 'supergateway' -or
-                $_.CommandLine -match 'desktop-commander'
-            )
+        $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        $rootNorm = $repoRoot.TrimEnd('\')
+        $toKill = New-Object 'System.Collections.Generic.HashSet[int]'
+
+        if ($GatewayPid -gt 0 -and $GatewayPid -ne $PID) { [void]$toKill.Add($GatewayPid) }
+        if ($BridgePid -gt 0 -and $BridgePid -ne $PID) { [void]$toKill.Add($BridgePid) }
+
+        foreach ($p in $allProcs) {
+            $id = [int]$p.ProcessId
+            if ($id -eq $PID) { continue }
+            $cmd = [string]$p.CommandLine
+            $belongsToKit = ($cmd.IndexOf($rootNorm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+                            ($cmd -match 'start-local-mcp\.ps1|watch-screenshots\.ps1|mcp-branding-wrapper\.cjs')
+            if ($belongsToKit) { [void]$toKill.Add($id) }
         }
-        foreach ($t in $targets) {
-            try { Stop-Process -Id $t.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+
+        # Stop gateway/children first, then bridge process cleanly via taskkill /T /F
+        foreach ($id in $toKill) {
+            if ($id -ne $BridgePid -and $id -ne $PID) {
+                try { & taskkill.exe /PID $id /T /F 2>$null | Out-Null } catch {}
+            }
+        }
+        if ($BridgePid -gt 0 -and $BridgePid -ne $PID) {
+            try { & taskkill.exe /PID $BridgePid /T /F 2>$null | Out-Null } catch {}
         }
     } catch {}
 
-    Write-Host 'Local MCP bridge stopped.' -ForegroundColor Green
+    if (-not $Quiet) { Write-Host 'Local MCP bridge stopped.' -ForegroundColor Green }
     Write-WatchLog 'Local MCP bridge stopped.'
 }
 
@@ -124,16 +199,18 @@ $idleLimit = [TimeSpan]::FromMinutes($IdleMinutes)
 $lastActivity = Get-Date
 $lastSig = Get-LogSignature
 
-Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host '  Local MCP Idle Watchdog' -ForegroundColor Cyan
-Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host "  Idle timeout : $IdleMinutes min"
-Write-Host "  Action       : $Action"
-Write-Host '  Keep-awake   : ENABLED (PC will not sleep while watching)' -ForegroundColor Green
-Write-Host "  MCP log      : $outLog"
-Write-Host '  Stop watching: Ctrl+C'
-Write-Host '============================================================' -ForegroundColor Cyan
-Write-WatchLog "Started watchdog: IdleMinutes=$IdleMinutes, Action=$Action, KeepAwake=True"
+if (-not $Quiet) {
+    Write-Host '============================================================' -ForegroundColor Cyan
+    Write-Host '  Local MCP Idle Watchdog' -ForegroundColor Cyan
+    Write-Host '============================================================' -ForegroundColor Cyan
+    Write-Host "  Idle timeout : $IdleMinutes min"
+    Write-Host "  Action       : $Action"
+    Write-Host '  Keep-awake   : ENABLED (PC will not sleep while watching)' -ForegroundColor Green
+    Write-Host "  MCP log      : $outLog"
+    Write-Host '  Stop watching: Ctrl+C'
+    Write-Host '============================================================' -ForegroundColor Cyan
+}
+Write-WatchLog "Started watchdog: IdleMinutes=$IdleMinutes, Action=$Action, KeepAwake=True, Quiet=$Quiet, BridgePid=$BridgePid, GatewayPid=$GatewayPid"
 
 Set-KeepAwake $true
 try {
@@ -156,33 +233,42 @@ try {
         $remaining = $idleLimit - $idle
         if ($remaining -lt [TimeSpan]::Zero) { $remaining = [TimeSpan]::Zero }
 
-        $idleStr = "{0:00}:{1:00}" -f [int][Math]::Floor($idle.TotalMinutes), $idle.Seconds
-        $remStr  = "{0:00}:{1:00}" -f [int][Math]::Floor($remaining.TotalMinutes), $remaining.Seconds
-        $tsNow   = $now.ToString('HH:mm:ss')
+        if (-not $Quiet) {
+            $idleStr = "{0:00}:{1:00}" -f [int][Math]::Floor($idle.TotalMinutes), $idle.Seconds
+            $remStr  = "{0:00}:{1:00}" -f [int][Math]::Floor($remaining.TotalMinutes), $remaining.Seconds
+            $tsNow   = $now.ToString('HH:mm:ss')
 
-        try {
-            $Host.UI.RawUI.WindowTitle = "Local MCP Watchdog [$Action] | Idle $idleStr / $($IdleMinutes):00 | $statusText"
-        } catch {}
+            try {
+                $Host.UI.RawUI.WindowTitle = "Local MCP Watchdog [$Action] | Idle $idleStr / $($IdleMinutes):00 | $statusText"
+            } catch {}
 
-        $line = "`r[$tsNow] $statusText | Idle: $idleStr / $($IdleMinutes):00 | Remaining: $remStr   "
-        Write-Host -NoNewline $line -ForegroundColor $(if ($busy) { 'Green' } elseif ($remaining.TotalMinutes -lt 1) { 'Yellow' } else { 'Gray' })
+            $line = "`r[$tsNow] $statusText | Idle: $idleStr / $($IdleMinutes):00 | Remaining: $remStr   "
+            Write-Host -NoNewline $line -ForegroundColor $(if ($busy) { 'Green' } elseif ($remaining.TotalMinutes -lt 1) { 'Yellow' } else { 'Gray' })
+        }
 
         if ($idle -ge $idleLimit) {
-            Write-Host ''
-            Write-Host "[$tsNow] No @Local MCP activity for $IdleMinutes min. Executing action: $Action" -ForegroundColor Yellow
+            $tsNow = $now.ToString('HH:mm:ss')
+            if (-not $Quiet) {
+                Write-Host ''
+                Write-Host "[$tsNow] No @Local MCP activity for $IdleMinutes min. Executing action: $Action" -ForegroundColor Yellow
+            }
             Write-WatchLog "Idle threshold reached ($IdleMinutes min). Executing action: $Action"
 
             Stop-LocalMcpCleanly
+            Set-KeepAwake $false
 
             if ($Action -eq 'ShutdownPC') {
-                Write-Host 'Shutting down PC in 30 seconds (cancel with: shutdown /a)...' -ForegroundColor Red
+                if (-not $Quiet) { Write-Host 'Shutting down PC in 30 seconds (cancel with: shutdown /a)...' -ForegroundColor Red }
                 Write-WatchLog 'Issuing shutdown /s /t 30'
                 & shutdown.exe /s /t 30 /c "Local MCP idle for $IdleMinutes min. Shutting down PC in 30s."
             } elseif ($Action -eq 'SleepPC') {
-                Write-Host 'Putting PC to sleep...' -ForegroundColor Yellow
+                if (-not $Quiet) { Write-Host 'Putting PC to sleep...' -ForegroundColor Yellow }
                 Write-WatchLog 'Suspending PC (Application.SetSuspendState Suspend)'
                 Add-Type -AssemblyName System.Windows.Forms
-                [void][System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false)
+                $ok = [System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false)
+                if (-not $ok) {
+                    Write-WatchLog 'WARN: SetSuspendState returned False (system may have blocked sleep).'
+                }
             }
             break
         }
@@ -191,4 +277,5 @@ try {
     }
 } finally {
     Set-KeepAwake $false
+    Remove-Item -LiteralPath $sentinelFile -Force -ErrorAction SilentlyContinue
 }

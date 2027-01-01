@@ -6,7 +6,7 @@
 // via config.json -> connectorName) instead of the underlying backend package name.
 // Zero modifications to node_modules.
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -35,13 +35,13 @@ const cfg = loadConfig();
 const args = process.argv.slice(2);
 const sepIdx = args.indexOf('--');
 
-let connectorName = process.env.LOCAL_MCP_NAME || cfg.connectorName || 'Local MCP';
+let connectorName = String(process.env.LOCAL_MCP_NAME || cfg.connectorName || 'Local MCP').trim().replace(/^@+/, '') || 'Local MCP';
 let iconPath = process.env.LOCAL_MCP_ICON || path.join(repoRoot, 'assets', 'icon.svg');
 
 const flagEnd = sepIdx === -1 ? args.length : sepIdx;
 for (let i = 0; i < flagEnd; i++) {
   if (args[i] === '--name' && i + 1 < flagEnd) {
-    connectorName = args[++i];
+    connectorName = String(args[++i]).trim().replace(/^@+/, '') || 'Local MCP';
   } else if (args[i] === '--icon' && i + 1 < flagEnd) {
     iconPath = args[++i];
   }
@@ -54,19 +54,36 @@ let useShell = false;
 if (sepIdx !== -1 && sepIdx + 1 < args.length) {
   cmd = args[sepIdx + 1];
   cmdArgs = args.slice(sepIdx + 2);
-  useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd)) {
+    cmdArgs = ['/d', '/s', '/c', cmd, ...cmdArgs];
+    cmd = process.env.ComSpec || 'cmd.exe';
+  }
 } else if (cfg.stdioCommand && String(cfg.stdioCommand).trim()) {
-  cmd = expandEnv(String(cfg.stdioCommand).trim());
-  useShell = true;
+  const customLine = expandEnv(String(cfg.stdioCommand).trim());
+  if (process.platform === 'win32') {
+    cmd = process.env.ComSpec || 'cmd.exe';
+    cmdArgs = ['/d', '/s', '/c', customLine];
+  } else {
+    cmd = customLine;
+    useShell = true;
+  }
 } else {
   const localDc = path.join(repoRoot, 'node_modules', '@wonderwhy-er', 'desktop-commander', 'dist', 'index.js');
   if (fs.existsSync(localDc)) {
     cmd = process.execPath;
     cmdArgs = [localDc];
+  } else if (process.platform === 'win32') {
+    const npxCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
+    if (fs.existsSync(npxCli)) {
+      cmd = process.execPath;
+      cmdArgs = [npxCli, '-y', '@wonderwhy-er/desktop-commander'];
+    } else {
+      cmd = process.env.ComSpec || 'cmd.exe';
+      cmdArgs = ['/d', '/s', '/c', 'npx.cmd -y @wonderwhy-er/desktop-commander'];
+    }
   } else {
-    cmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+    cmd = 'npx';
     cmdArgs = ['-y', '@wonderwhy-er/desktop-commander'];
-    useShell = process.platform === 'win32';
   }
 }
 
@@ -95,6 +112,8 @@ const child = spawn(cmd, cmdArgs, {
   shell: useShell
 });
 
+process.stdin.on('error', () => {});
+child.stdin.on('error', () => {});
 process.stdin.pipe(child.stdin);
 
 let stdoutBuf = '';
@@ -105,7 +124,7 @@ child.stdout.on('data', (chunk) => {
   while ((nlIdx = stdoutBuf.indexOf('\n')) !== -1) {
     const rawLine = stdoutBuf.slice(0, nlIdx);
     stdoutBuf = stdoutBuf.slice(nlIdx + 1);
-    const trimmed = rawLine.trim();
+    const trimmed = rawLine.replace(/^\uFEFF/, '').trim();
 
     if (trimmed.startsWith('{') && trimmed.includes('"serverInfo"')) {
       try {
@@ -147,9 +166,17 @@ child.on('exit', (code, signal) => {
   }
 });
 
+function shutdownChild(sig) {
+  try {
+    if (process.platform === 'win32' && child.pid) {
+      spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      child.kill(sig);
+    }
+  } catch {}
+  process.exit(0);
+}
+
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
-    try { child.kill(sig); } catch {}
-    process.exit(0);
-  });
+  process.on(sig, () => shutdownChild(sig));
 }

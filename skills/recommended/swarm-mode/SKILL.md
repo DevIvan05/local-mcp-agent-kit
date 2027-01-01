@@ -21,7 +21,7 @@ Runs a multi-agent `/swarm` workflow by acting as a Coordinator that locks a sha
    - The current date, the Shared Interface Contract, and **only the minimal files/context** needed for its subtask (never dump the entire conversation).
    - An explicit **Output Format** (`checklist`, `JSON`, `code diff`, or structured summary) so the Coordinator can merge results cleanly.
    - Strict boundaries (what files or areas it must not touch) and an explicit **Zero Crutches** rule (no `TODO` stubs, mocked core logic, magic-number workarounds, or skipped edge cases).
-   - **Local PC / `@Local MCP` rule:** When working on a local repository via `@Local MCP`, keep parallel workers strictly read-only (research, codebase analysis, audits, architecture specs, or isolated drafts). Only the Coordinator may write to local PC files or run local builds/tests sequentially to avoid file conflicts and build locks.
+   - **Local PC / `@Local MCP` rule:** When working on a local repository via `@Local MCP`, keep parallel workers strictly sandbox/read-only (operating on Coordinator-supplied context for research, specs, audits, or isolated drafts without local disk writes or local CLI builds). Only the Coordinator may write to local PC files or run local builds/tests sequentially to avoid file conflicts and build locks.
 
 3. **Wait for Full Completion:** Yield cleanly while workers run. Once all spawned workers complete, read their outputs in full before synthesizing.
 
