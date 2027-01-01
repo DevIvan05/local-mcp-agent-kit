@@ -1,0 +1,18 @@
+{
+  "connectorName": "Local MCP",
+  "port": 8000,
+  "enableDiffLog": true,
+  "saveChangeLogFile": false,
+  "corsOrigins": [
+    "https://gemini.google.com"
+  ],
+  "screenshotsDir": "",
+  "maxScreenshotArchive": 30,
+  "idleMinutes": 8,
+  "idleAction": "Tunnel",
+  "shortPathPrefixes": [
+    "%USERPROFILE%\\Documents\\",
+    "%USERPROFILE%\\Projects\\"
+  ],
+  "stdioCommand": ""
+}

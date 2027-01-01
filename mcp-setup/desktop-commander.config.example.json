@@ -1,0 +1,25 @@
+{
+  "allowedDirectories": [
+    "C:\\Users\\YOUR_USERNAME\\Documents\\MyProject",
+    "C:\\Users\\YOUR_USERNAME\\Documents\\Agent_Inbox"
+  ],
+  "blockedCommands": [
+    "mkfs",
+    "format",
+    "shutdown",
+    "reboot",
+    "halt",
+    "poweroff",
+    "rm -rf /",
+    "del /f /s /q",
+    "rd /s /q",
+    "Remove-Item -Recurse -Force C:\\",
+    "reg delete",
+    "bcdedit",
+    "diskpart",
+    "cipher /w",
+    "net user",
+    "net localgroup",
+    "schtasks /create"
+  ]
+}

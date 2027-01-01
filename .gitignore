@@ -1,0 +1,21 @@
+# Secrets & personal config (NEVER commit!)
+secret-path.txt
+config.json
+
+# Dependencies & logs
+node_modules/
+*.log
+npm-debug.log*
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Local captures / temp
+*.png
+*.jpg
+*.jpeg
+*.webp
