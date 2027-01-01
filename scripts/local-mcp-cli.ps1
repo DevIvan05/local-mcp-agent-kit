@@ -46,7 +46,7 @@ function Get-DefaultConfig {
                 corsOrigins          = if ($raw.corsOrigins) { @($raw.corsOrigins | ForEach-Object { [string]$_ }) } else { @('https://gemini.google.com') }
                 screenshotsDir       = if ($null -ne $raw.screenshotsDir) { [string]$raw.screenshotsDir } else { '' }
                 maxScreenshotArchive = if ($raw.maxScreenshotArchive) { [int]$raw.maxScreenshotArchive } else { 30 }
-                idleMinutes          = if ($raw.idleMinutes) { [int]$raw.idleMinutes } else { 8 }
+                idleMinutes          = if ($null -ne $raw.idleMinutes) { [int]$raw.idleMinutes } else { 0 }
                 idleAction           = if ($raw.idleAction) { [string]$raw.idleAction } else { 'Tunnel' }
                 shortPathPrefixes    = if ($raw.shortPathPrefixes) { @($raw.shortPathPrefixes | ForEach-Object { [string]$_ }) } else { @('%USERPROFILE%\Documents\', '%USERPROFILE%\Projects\') }
                 stdioCommand         = if ($null -ne $raw.stdioCommand) { [string]$raw.stdioCommand } else { '' }
@@ -61,7 +61,7 @@ function Get-DefaultConfig {
         corsOrigins          = @('https://gemini.google.com')
         screenshotsDir       = ''
         maxScreenshotArchive = 30
-        idleMinutes          = 8
+        idleMinutes          = 0
         idleAction           = 'Tunnel'
         shortPathPrefixes    = @('%USERPROFILE%\Documents\', '%USERPROFILE%\Projects\')
         stdioCommand         = ''
@@ -170,7 +170,8 @@ function Show-Status {
     Write-Host ("  Live diff console log : {0}" -f $(if ($cfg.enableDiffLog) { 'ON' } else { 'OFF' }))
     Write-Host ("  Save change log file  : {0}" -f $(if ($cfg.saveChangeLogFile) { 'ON (%TEMP%\local-mcp-logs\changes-history.log)' } else { 'OFF' }))
     Write-Host ("  Screenshots auto-sync : {0}" -f $(if ($cfg.screenshotsDir) { $cfg.screenshotsDir } else { 'OFF' }))
-    Write-Host ("  Idle watchdog default : {0} min -> {1}" -f $cfg.idleMinutes, (Format-IdleActionLabel $cfg.idleAction))
+    $wdSummary = if ([int]$cfg.idleMinutes -gt 0) { "ON ($($cfg.idleMinutes) min -> $(Format-IdleActionLabel $cfg.idleAction))" } else { 'OFF' }
+    Write-Host ("  Idle watchdog         : {0}" -f $wdSummary) -ForegroundColor $(if ([int]$cfg.idleMinutes -gt 0) { 'Green' } else { 'Gray' })
     Write-Host '============================================================' -ForegroundColor Cyan
     Write-Host ''
 }
@@ -213,7 +214,8 @@ function Run-InteractiveSetup {
         Write-Host ("  [4] Live diff console log : [{0}]" -f $(if ($cfg.enableDiffLog) { 'ON ' } else { 'OFF' })) -ForegroundColor $(if ($cfg.enableDiffLog) { 'Green' } else { 'Gray' })
         Write-Host ("  [5] Save change log file  : [{0}]" -f $(if ($cfg.saveChangeLogFile) { 'ON ' } else { 'OFF' })) -ForegroundColor $(if ($cfg.saveChangeLogFile) { 'Green' } else { 'Gray' })
         Write-Host ("  [6] Screenshots sync dir  : {0}" -f $(if ($cfg.screenshotsDir) { $cfg.screenshotsDir } else { '[OFF]' }))
-        Write-Host ("  [7] Idle watchdog         : {0} min -> {1}" -f $cfg.idleMinutes, (Format-IdleActionLabel $cfg.idleAction))
+        $wdMenuLabel = if ([int]$cfg.idleMinutes -gt 0) { "[ON ] $($cfg.idleMinutes) min -> $(Format-IdleActionLabel $cfg.idleAction)" } else { '[OFF] (enter 0 to disable, or 1-240 min)' }
+        Write-Host ("  [7] Idle watchdog         : {0}" -f $wdMenuLabel) -ForegroundColor $(if ([int]$cfg.idleMinutes -gt 0) { 'Green' } else { 'Gray' })
         Write-Host ("  [8] npm dependencies      : {0}" -f $(if ($depsOk) { 'Installed (reinstall/update)' } else { 'NOT INSTALLED (run npm install)' })) -ForegroundColor $(if ($depsOk) { 'Gray' } else { 'Yellow' })
         Write-Host '  [9] Rotate secret URL path'
         Write-Host '  [V] Verify setup (Node, Tailscale, Funnel, Security, MCP handshake)' -ForegroundColor Cyan
@@ -259,14 +261,29 @@ function Run-InteractiveSetup {
                 }
             }
             '7' {
-                $minsRaw = (Read-Host "Idle minutes (current: $($cfg.idleMinutes))").Trim()
-                $mins = 0
-                if ([int]::TryParse($minsRaw, [ref]$mins) -and $mins -ge 1 -and $mins -le 240) {
-                    $cfg.idleMinutes = $mins; $dirty = $true
-                }
-                $actRaw = (Read-Host "Idle action [Tunnel / ShutdownPC / SleepPC] (current: $($cfg.idleAction))").Trim()
-                if ($actRaw -in @('Tunnel', 'ShutdownPC', 'SleepPC')) {
-                    $cfg.idleAction = $actRaw; $dirty = $true
+                $curWd = if ([int]$cfg.idleMinutes -gt 0) { "$($cfg.idleMinutes) min" } else { 'OFF' }
+                Write-Host 'Enter idle timeout in minutes (1-240) to auto-run watchdog with the bridge, or 0 / OFF to disable:' -ForegroundColor Gray
+                $minsRaw = (Read-Host "Idle minutes (current: $curWd)").Trim()
+                if ($minsRaw -eq '0' -or $minsRaw -ieq 'OFF' -or $minsRaw -eq '-') {
+                    $cfg.idleMinutes = 0
+                    $dirty = $true
+                } else {
+                    $mins = 0
+                    if ([int]::TryParse($minsRaw, [ref]$mins) -and $mins -ge 1 -and $mins -le 240) {
+                        $cfg.idleMinutes = $mins; $dirty = $true
+                        Write-Host 'Choose action on idle: [1] Stop Tunnel only  [2] Shutdown PC  [3] Sleep PC' -ForegroundColor Gray
+                        $actRaw = (Read-Host "Idle action [1/2/3 or Tunnel/ShutdownPC/SleepPC] (current: $($cfg.idleAction))").Trim()
+                        switch ($actRaw.ToLowerInvariant()) {
+                            '1'          { $cfg.idleAction = 'Tunnel';     $dirty = $true }
+                            'tunnel'     { $cfg.idleAction = 'Tunnel';     $dirty = $true }
+                            '2'          { $cfg.idleAction = 'ShutdownPC'; $dirty = $true }
+                            'shutdown'   { $cfg.idleAction = 'ShutdownPC'; $dirty = $true }
+                            'shutdownpc' { $cfg.idleAction = 'ShutdownPC'; $dirty = $true }
+                            '3'          { $cfg.idleAction = 'SleepPC';    $dirty = $true }
+                            'sleep'      { $cfg.idleAction = 'SleepPC';    $dirty = $true }
+                            'sleeppc'    { $cfg.idleAction = 'SleepPC';    $dirty = $true }
+                        }
+                    }
                 }
             }
             '8' {

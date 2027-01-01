@@ -19,6 +19,8 @@ function Load-KitConfig {
         corsOrigins          = @('https://gemini.google.com')
         screenshotsDir       = ''
         maxScreenshotArchive = 30
+        idleMinutes          = 0
+        idleAction           = 'Tunnel'
         shortPathPrefixes    = @("$env:USERPROFILE\Documents\", "$env:USERPROFILE\Projects\")
         stdioCommand         = ''
     }
@@ -33,6 +35,8 @@ function Load-KitConfig {
             if ($raw.corsOrigins) { $defaults.corsOrigins = @($raw.corsOrigins | ForEach-Object { [string]$_ }) }
             if ($null -ne $raw.screenshotsDir) { $defaults.screenshotsDir = [Environment]::ExpandEnvironmentVariables([string]$raw.screenshotsDir) }
             if ($raw.maxScreenshotArchive) { $defaults.maxScreenshotArchive = [int]$raw.maxScreenshotArchive }
+            if ($null -ne $raw.idleMinutes) { $defaults.idleMinutes = [int]$raw.idleMinutes }
+            if ($raw.idleAction) { $defaults.idleAction = [string]$raw.idleAction }
             if ($raw.shortPathPrefixes) {
                 $defaults.shortPathPrefixes = @($raw.shortPathPrefixes | ForEach-Object {
                     [Environment]::ExpandEnvironmentVariables([string]$_)
@@ -288,6 +292,7 @@ Remove-Item $gwOut, $gwErr -Force -ErrorAction SilentlyContinue
 
 $gwProc = $null
 $watcherProc = $null
+$watchdogProc = $null
 $funnelEnabled = $false
 
 try {
@@ -421,6 +426,18 @@ try {
         Write-Host '[4/4] Screenshot auto-sync skipped (set screenshotsDir in config.json to enable).' -ForegroundColor DarkGray
     }
 
+    $watchdogScript = Join-Path $scriptDir 'watch-idle-stop.ps1'
+    if ([int]$cfg.idleMinutes -gt 0 -and (Test-Path -LiteralPath $watchdogScript)) {
+        $wdOut = Join-Path $logDir 'idle-watchdog.out.log'
+        $wdErr = Join-Path $logDir 'idle-watchdog.err.log'
+        $watchdogProc = Start-Process -FilePath 'powershell.exe' `
+            -WorkingDirectory $repoRoot `
+            -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File scripts\watch-idle-stop.ps1 -IdleMinutes $([int]$cfg.idleMinutes) -Action $($cfg.idleAction)" `
+            -NoNewWindow -PassThru `
+            -RedirectStandardOutput $wdOut `
+            -RedirectStandardError $wdErr
+    }
+
     $fullUrl = "https://$dnsName$secretPath"
     try { Set-Clipboard -Value $fullUrl } catch {}
 
@@ -443,6 +460,11 @@ try {
     Write-Host "  Live log       : $liveLogLabel" -ForegroundColor Gray
     if ($historyLogPath) {
         Write-Host "  Change history : $historyLogPath" -ForegroundColor Gray
+    }
+    if ([int]$cfg.idleMinutes -gt 0) {
+        Write-Host ("  Idle watchdog  : ON ({0} min -> {1}, PC keep-awake active)" -f $cfg.idleMinutes, $cfg.idleAction) -ForegroundColor Cyan
+    } else {
+        Write-Host '  Idle watchdog  : OFF' -ForegroundColor Gray
     }
     Write-Host ''
     Write-Host '  Press Ctrl+C when done: Tailscale Funnel, supergateway, and watcher stop cleanly.' -ForegroundColor Cyan
@@ -495,6 +517,7 @@ finally {
     if ($funnelEnabled) {
         try { & $tailscaleExe funnel --https=443 off 2>$null | Out-Null } catch {}
     }
+    if ($watchdogProc) { Stop-ProcessTree -ProcessId $watchdogProc.Id }
     if ($watcherProc) { Stop-ProcessTree -ProcessId $watcherProc.Id }
     if ($gwProc) { Stop-ProcessTree -ProcessId $gwProc.Id }
     Write-Host 'Done. Local MCP bridge stopped cleanly.' -ForegroundColor Green

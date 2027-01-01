@@ -8,7 +8,7 @@
   ],
   "screenshotsDir": "",
   "maxScreenshotArchive": 30,
-  "idleMinutes": 8,
+  "idleMinutes": 0,
   "idleAction": "Tunnel",
   "shortPathPrefixes": [
     "%USERPROFILE%\\Documents\\",
