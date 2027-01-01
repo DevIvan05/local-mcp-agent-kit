@@ -68,11 +68,14 @@ If Funnel is not yet allowed on your tailnet, Tailscale prints a direct one-clic
 
 ## Step 4 — Using Tailscale Alongside Another VPN (Optional)
 
-If you use a commercial VPN client (ClearVPN, WireGuard, Mullvad, NordVPN, etc.) on the same PC, disable Tailscale DNS override once so the two apps do not conflict:
+By default, Tailscale enables local DNS override (`--accept-dns=true`). If you use another VPN client (ClearVPN, WireGuard, Mullvad, NordVPN, etc.) on the same PC, disable Tailscale DNS override once so the two apps do not conflict (this setting persists across reboots and does **not** affect Tailscale Funnel):
 
-```powershell
-tailscale set --accept-dns=false
-```
+- **Via PowerShell / Command Prompt** (run once):
+  ```powershell
+  tailscale set --accept-dns=false
+  ```
+  *(To re-enable later: `tailscale set --accept-dns=true`.)*
+- **Or via the Windows system tray (no terminal):** right-click the **Tailscale** icon near the clock → **Preferences** → uncheck **Use Tailscale DNS settings**.
 
 ---
 
