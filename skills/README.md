@@ -4,6 +4,16 @@ Ready-to-use, sanitized agent skills designed for `@Local MCP` workflows on Wind
 
 Skills are split into **Recommended** (universal core workflow skills useful in every repository) and **Optional** (specialized engineering, performance, 3D, Godot, and game-design skills).
 
+## How to Use These Skills
+
+1. **Import into Gemini Tasks / MCP clients:** Upload or attach the `SKILL.md` files you need (start with the 6 files inside `skills/recommended/`), or reference them in your agent's skill/instruction library.
+2. **Combine them cleanly:**
+   - Start complex local coding tasks with **`@Local MCP /goal`** (triggers `goal-mode` + `local-dev-guard`).
+   - Need to craft a thorough prompt for a fresh chat? Ask to *write a prompt* (triggers `prompt-architect`).
+   - Need visual verification of an app window or render? Ask the agent to capture or inspect it (triggers `pc-screenshot`).
+   - Wrapping up a long session? Ask for a handoff snapshot (triggers `slice-handoff`).
+3. **Add Optional skills only when needed:** Keeping your active skill set focused on your stack avoids unnecessary context bloat and accidental trigger overlap.
+
 ## Recommended Skills (`skills/recommended/`)
 
 Start by installing these 6 core skills for reliable, verified `@Local MCP` sessions:
