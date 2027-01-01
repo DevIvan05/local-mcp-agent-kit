@@ -89,7 +89,7 @@ Keep the **`Start-Local-MCP.cmd`** window open so Gemini can reach your PC durin
 1. Double-click **`Start-Local-MCP.cmd`** in the repository root and wait until you see **`LOCAL MCP BRIDGE READY`**.
    - On first run it generates a permanent private path in `secret-path.txt` (git-ignored) and copies your full HTTPS URL to the clipboard:
      ```text
-     https://<your-pc>.<tailnet>.ts.net/mcp-<24-hex-chars>
+     https://<your-pc>.<tailnet>.ts.net/mcp-<32-hex-chars>
      ```
 2. Open [Gemini Custom Connectors](https://gemini.google.com/customize/connectors) *(or in Gemini Web: **Settings ⚙ → Connected apps → Custom → `+ Custom`**)*.
 3. Paste your copied URL into **MCP server URL**.
@@ -105,7 +105,7 @@ Keep the **`Start-Local-MCP.cmd`** window open so Gemini can reach your PC durin
 ### Troubleshooting Connection in Gemini
 - **"Could not connect to MCP server" / `502 Bad Gateway`:**
   - Confirm the `Start-Local-MCP.cmd` window is open and displays `LOCAL MCP BRIDGE READY`.
-  - Confirm `.\Start-Local-MCP.cmd install` was executed (slow `npx` cold downloads can cause Gemini to time out).
+  - Confirm `.\Start-Local-MCP.cmd install` was executed (local `node_modules` packages are required before starting the bridge and keep calls fast without `npx` cold downloads).
   - Run `.\Start-Local-MCP.cmd verify` and confirm all Tailscale & handshake checks show `[PASS]`.
 - **Default puzzle icon in Gemini UI:** Gemini Web currently renders a standard puzzle icon for unverified custom connectors even though `serverInfo.icons` (`assets/icon.svg`) is sent per MCP SEP-973. Other MCP clients that support `serverInfo.icons` will display your custom icon.
 - **Other MCP clients:** Any client supporting Streamable HTTP MCP can connect using the exact same permanent URL from `Start-Local-MCP.cmd` (add its origin to `corsOrigins` in `config.json` if it connects from a browser).
@@ -129,6 +129,7 @@ Two `.cmd` launchers live in the repo root: **`Start-Local-MCP.cmd`** (direct br
 .\Start-Local-MCP.cmd watchdog sleep 8      # Stop tunnel & sleep PC after 8 min idle
 .\Start-Local-MCP.cmd rotate-secret         # Generate a new random secret MCP URL path
 .\Start-Local-MCP.cmd install               # Install/update local npm packages
+.\Start-Local-MCP.cmd help                  # Show CLI usage (also supports -h, --help, /?)
 ```
 
 ---

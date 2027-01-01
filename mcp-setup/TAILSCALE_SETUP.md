@@ -111,6 +111,6 @@ You should see **`[PASS]`** for:
 2. **`Funnel is not enabled on your tailnet`**
    - Tailscale will print a one-click activation link in the terminal, or follow **Step 2 & Step 3** above.
 3. **Browser / client returns `502 Bad Gateway`**
-   - Funnel is active, but the local server on `127.0.0.1:8000` is stopped or timed out. Make sure `Start-Local-MCP.cmd` is running and `.\Start-Local-MCP.cmd install` has been executed (so calls use fast local `node` instead of `npx`).
+   - Funnel is active, but the local server on `127.0.0.1:8000` is stopped or timed out. Make sure `.\Start-Local-MCP.cmd install` has been run (local `supergateway` + backend packages are required) and `Start-Local-MCP.cmd` is running.
 4. **Slow or intermittent timeouts on your own PC while testing**
    - Temporarily test with `tailscale status` and confirm another VPN is not blocking `*.ts.net`. Running `tailscale set --accept-dns=false` fixes most DNS conflicts.

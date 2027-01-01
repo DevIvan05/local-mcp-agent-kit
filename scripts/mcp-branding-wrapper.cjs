@@ -47,22 +47,34 @@ for (let i = 0; i < flagEnd; i++) {
   }
 }
 
+function quoteCmdArg(a) {
+  const s = String(a);
+  if (s === '' || /[\s"&|<>^()]/.test(s)) {
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+  return s;
+}
+
 let cmd = '';
 let cmdArgs = [];
 let useShell = false;
+let verbatim = false;
 
 if (sepIdx !== -1 && sepIdx + 1 < args.length) {
   cmd = args[sepIdx + 1];
   cmdArgs = args.slice(sepIdx + 2);
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd)) {
-    cmdArgs = ['/d', '/s', '/c', cmd, ...cmdArgs];
+    const fullLine = [cmd, ...cmdArgs].map(quoteCmdArg).join(' ');
     cmd = process.env.ComSpec || 'cmd.exe';
+    cmdArgs = ['/d', '/s', '/c', '"' + fullLine + '"'];
+    verbatim = true;
   }
 } else if (cfg.stdioCommand && String(cfg.stdioCommand).trim()) {
   const customLine = expandEnv(String(cfg.stdioCommand).trim());
   if (process.platform === 'win32') {
     cmd = process.env.ComSpec || 'cmd.exe';
-    cmdArgs = ['/d', '/s', '/c', customLine];
+    cmdArgs = ['/d', '/s', '/c', '"' + customLine + '"'];
+    verbatim = true;
   } else {
     cmd = customLine;
     useShell = true;
@@ -79,7 +91,8 @@ if (sepIdx !== -1 && sepIdx + 1 < args.length) {
       cmdArgs = [npxCli, '-y', '@wonderwhy-er/desktop-commander'];
     } else {
       cmd = process.env.ComSpec || 'cmd.exe';
-      cmdArgs = ['/d', '/s', '/c', 'npx.cmd -y @wonderwhy-er/desktop-commander'];
+      cmdArgs = ['/d', '/s', '/c', '"npx.cmd -y @wonderwhy-er/desktop-commander"'];
+      verbatim = true;
     }
   } else {
     cmd = 'npx';
@@ -109,7 +122,8 @@ if (iconPath && fs.existsSync(iconPath)) {
 
 const child = spawn(cmd, cmdArgs, {
   stdio: ['pipe', 'pipe', 'inherit'],
-  shell: useShell
+  shell: useShell,
+  windowsVerbatimArguments: verbatim
 });
 
 process.stdin.on('error', () => {});

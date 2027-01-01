@@ -22,7 +22,7 @@ Instead of copying and pasting files or terminal logs between your PC and a web 
 Web AI Client (@Local MCP — e.g. Gemini Web / Tasks)
         │  HTTPS POST (Streamable HTTP MCP, CORS-restricted)
         ▼
-Tailscale Funnel (https://<your-pc>.<tailnet>.ts.net/mcp-<24-hex-secret>)
+Tailscale Funnel (https://<your-pc>.<tailnet>.ts.net/mcp-<32-hex-secret>)
         │  Localhost only (127.0.0.1:8000)
         ▼
 supergateway (stateless Streamable HTTP ↔ stdio, installed locally)
@@ -80,7 +80,7 @@ local-mcp-agent-kit/
 Keep the **`Start-Local-MCP.cmd`** window open while adding the connector:
 
 1. Open [Gemini Custom Connectors](https://gemini.google.com/customize/connectors) *(or in Gemini Web: **Settings ⚙ → Connected apps → Custom → `+` / Connect to MCP server**)*.
-2. Paste your copied **MCP URL** (`https://<your-pc>.<tailnet>.ts.net/mcp-<24-hex>`) into **MCP server URL**.
+2. Paste your copied **MCP URL** (`https://<your-pc>.<tailnet>.ts.net/mcp-<32-hex>`) into **MCP server URL**.
 3. Leave the optional **OAuth** fields (*Client ID / Client Secret*) **blank** and click **Next**.
 4. Gemini connects to your PC over Tailscale Funnel and auto-fills **`Local MCP`** from `serverInfo` — click **Save**.
 5. Make sure the **Local MCP** toggle is enabled, then test it in any chat or Gemini Task:
@@ -101,12 +101,12 @@ Double-click **`Setup-Local-MCP.cmd`** (or run `.\Start-Local-MCP.cmd setup`) to
 | **`[1]` Connector name** | `connectorName` (`Local MCP`) | Name reported during MCP `initialize` (`serverInfo.name` & `title`), so clients automatically suggest **`Local MCP`** instead of the raw backend package name. |
 | **`[2]` Local port** | `port` (`8000`) | Localhost TCP port (`127.0.0.1:<port>`) where `supergateway` listens behind Tailscale Funnel. |
 | **`[3]` Auto-start with PC** | Windows Startup `.lnk` | Creates or removes a minimized shortcut (`Local-MCP-Bridge.lnk`) in `%APPDATA%\...\Startup` so the bridge starts automatically on Windows logon (no admin rights needed). |
-| **`[4]` Live diff console log** | `enableDiffLog` (`true`) | Prints color-coded real-time `CREATE`, `EDIT (+added / -removed lines)`, `RUN`, `READ`, `SEARCH`, and `ERROR` lines in the terminal. When `OFF`, only errors are printed. |
+| **`[4]` Live diff console log** | `enableDiffLog` (`true`) | Prints color-coded real-time `CREATE`, `WRITE`, `EDIT (+added / -removed lines)`, `RUN`, `READ`, `LIST`, `SEARCH`, and `ERROR` lines in the terminal. When `OFF`, only errors are printed. |
 | **`[5]` Save change log file** | `saveChangeLogFile` (`false`) | Appends every mutating file/command action (`CREATE`, `WRITE`, `EDIT`, `APPEND`, `MOVE`, `MKDIR`, `RUN`, `ERROR`) with timestamps to `%TEMP%\local-mcp-logs\changes-history.log`. |
 | **`[6]` Screenshots sync dir** | `screenshotsDir` (`""`) | Optional destination folder (e.g., `G:\My Drive\Agent_Screenshots`). When set, `watch-screenshots.ps1` auto-copies Windows `Pictures\Screenshots` captures to `latest_screenshot.png` + a rolling archive (`maxScreenshotArchive`, default `30`). |
 | **`[7]` Idle watchdog** | `idleMinutes` (`0` = `OFF`), `idleAction` | Off by default (`0`). Enter `1–240` min to automatically run the watchdog alongside the bridge (`[1]` Stop Tunnel only, `[2]` Shutdown PC, `[3]` Sleep PC), keeping Windows awake (`SetThreadExecutionState`) while tools run. Enter `0` or `OFF` anytime to disable. |
 | **`[8]` npm dependencies** | `node_modules/` | Installs or updates local `supergateway` and `@wonderwhy-er/desktop-commander` for fast direct-`node` execution. |
-| **`[9]` Rotate secret URL path** | `secret-path.txt` | Generates a brand-new cryptographically random `/mcp-<24-hex>` path if your old URL was ever leaked. |
+| **`[9]` Rotate secret URL path** | `secret-path.txt` | Generates a brand-new cryptographically random `/mcp-<32-hex>` path if your old URL was ever leaked. |
 | **`[V]` Verify setup** | `mcp-setup/verify-setup.ps1` | Runs 9 automated checks: Node.js `>= 22.12`, local packages, Tailscale Running, MagicDNS, HTTPS Certs, Funnel ACL capability, valid `config.json`, `allowedDirectories` leak guard, and a live stdio `initialize` handshake. |
 | **`[S]` / `[R]` / `[Q]`** | Save / Start / Quit | **`[S]`** writes `config.json` (git-ignored), **`[R]`** saves and starts the bridge immediately, **`[Q]`** exits (prompting to save if there are unsaved changes). |
 
@@ -131,6 +131,7 @@ Double-click **`Setup-Local-MCP.cmd`** (or run `.\Start-Local-MCP.cmd setup`) to
 .\Start-Local-MCP.cmd watchdog sleep 8      # Stop tunnel & suspend PC after 8 min idle
 .\Start-Local-MCP.cmd rotate-secret         # Generate a new secret MCP path
 .\Start-Local-MCP.cmd install               # Install/update local npm dependencies
+.\Start-Local-MCP.cmd help                  # Show CLI usage (also supports -h, --help, /?)
 ```
 
 ---

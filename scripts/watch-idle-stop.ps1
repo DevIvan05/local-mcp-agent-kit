@@ -100,7 +100,7 @@ function Get-DescendantPids {
             }
         }
     }
-    return $set
+    return ,$set
 }
 
 function Test-LocalMcpBusy {
@@ -166,28 +166,35 @@ function Stop-LocalMcpCleanly {
     try {
         $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
         $rootNorm = $repoRoot.TrimEnd('\')
-        $toKill = New-Object 'System.Collections.Generic.HashSet[int]'
+        $leafTargets = New-Object 'System.Collections.Generic.HashSet[int]'
 
-        if ($GatewayPid -gt 0 -and $GatewayPid -ne $PID) { [void]$toKill.Add($GatewayPid) }
-        if ($BridgePid -gt 0 -and $BridgePid -ne $PID) { [void]$toKill.Add($BridgePid) }
+        if ($GatewayPid -gt 0 -and $GatewayPid -ne $PID) { [void]$leafTargets.Add($GatewayPid) }
 
         foreach ($p in $allProcs) {
             $id = [int]$p.ProcessId
-            if ($id -eq $PID) { continue }
+            if ($id -eq $PID -or $id -eq $BridgePid) { continue }
             $cmd = [string]$p.CommandLine
-            $belongsToKit = ($cmd.IndexOf($rootNorm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
-                            ($cmd -match 'start-local-mcp\.ps1|watch-screenshots\.ps1|mcp-branding-wrapper\.cjs')
-            if ($belongsToKit) { [void]$toKill.Add($id) }
+            $isBridgeSubproc = ($cmd -match 'watch-screenshots\.ps1') -or
+                               ($cmd -match 'mcp-branding-wrapper\.cjs') -or
+                               ($cmd -match 'supergateway' -and ($cmd.IndexOf($rootNorm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or $cmd -match 'mcp-branding-wrapper\.cjs'))
+            if ($isBridgeSubproc) { [void]$leafTargets.Add($id) }
         }
 
-        # Stop gateway/children first, then bridge process cleanly via taskkill /T /F
-        foreach ($id in $toKill) {
-            if ($id -ne $BridgePid -and $id -ne $PID) {
-                try { & taskkill.exe /PID $id /T /F 2>$null | Out-Null } catch {}
-            }
+        # Stop gateway and screenshot watcher trees first (never /T on BridgePid, which is our own parent!)
+        foreach ($id in $leafTargets) {
+            try { & taskkill.exe /PID $id /T /F 2>$null | Out-Null } catch {}
         }
+
+        # Give start-local-mcp.ps1 up to 5s to finish its finally block cleanly (sentinel prevents it killing us)
         if ($BridgePid -gt 0 -and $BridgePid -ne $PID) {
-            try { & taskkill.exe /PID $BridgePid /T /F 2>$null | Out-Null } catch {}
+            for ($w = 0; $w -lt 10; $w++) {
+                if (-not (Get-Process -Id $BridgePid -ErrorAction SilentlyContinue)) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            if (Get-Process -Id $BridgePid -ErrorAction SilentlyContinue) {
+                # Single-process stop WITHOUT /T so this watchdog survives to execute ShutdownPC / SleepPC
+                try { Stop-Process -Id $BridgePid -Force -ErrorAction SilentlyContinue } catch {}
+            }
         }
     } catch {}
 
